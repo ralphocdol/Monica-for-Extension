@@ -17,16 +17,16 @@ esac
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
-HELPER_BIN=${HELPER_BIN:-$HERE/target/release/monica-mdbx2-host}
 
 DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
 INSTALL_DIR=$DATA_HOME/monica
 APP_DATA_DIR=$DATA_HOME/monica-data
 NM_DIR=$HOME/.mozilla/native-messaging-hosts
 
-if [ ! -x "$HELPER_BIN" ]; then
+if [ -z "${HELPER_BIN:-}" ]; then
   echo "Building the helper (needs Rust 1.86.0 via rustup)..."
   (cd "$REPO" && npm run build:mdbx2-host)
+  HELPER_BIN=$HERE/target/release/monica-mdbx2-host
 fi
 [ -x "$HELPER_BIN" ] || { echo "Helper binary not found: $HELPER_BIN" >&2; exit 1; }
 
@@ -36,6 +36,7 @@ cp -f "$HELPER_BIN" "$INSTALL_DIR/monica-mdbx2-host"
 chmod 755 "$INSTALL_DIR/monica-mdbx2-host"
 
 cat > "$INSTALL_DIR/monica-host-wrapper.sh" <<EOF
+#!/bin/sh
 export LOCALAPPDATA="$APP_DATA_DIR"
 exec "$INSTALL_DIR/monica-mdbx2-host" "\$@"
 EOF
