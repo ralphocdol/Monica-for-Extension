@@ -1,23 +1,5 @@
 #!/bin/sh
-# Installs the Monica Wi-Fi sync helper for FIREFOX ON LINUX ONLY.
-#
-# For Chrome, Edge or Windows use the upstream installer instead
-# (install-wifi.ps1 in this folder). This script is unofficial: the project only
-# documents and tests Windows.
-#
-# Usage:   native/mdbx2-host/install-wifi-helper-firefox-linux.sh '<firefox-addon-id>'
-# Example: native/mdbx2-host/install-wifi-helper-firefox-linux.sh '{cc51a01a-6dc9-4d27-817d-ec2f9dee1b62}'
-#
-# Optional: HELPER_BIN=/path/to/monica-mdbx2-host to skip the build.
-#
-# What it does:
-#   1. builds the helper (npm run build:mdbx2-host) unless it already exists
-#   2. copies it to ~/.local/share/monica/
-#   3. writes a 3-line wrapper that sets LOCALAPPDATA (the helper exits at start
-#      without it, and Firefox cannot set environment variables for native hosts)
-#   4. registers the helper with Firefox, allowed only for the add-on ID you pass:
-#      ~/.mozilla/native-messaging-hosts/com.monica_pass.mdbx2.json
-# Restart Firefox fully afterwards.
+# Firefox on Linux only. Usage: install-wifi-helper-firefox-linux.sh '<firefox-addon-id>'
 
 set -eu
 
@@ -54,7 +36,6 @@ cp -f "$HELPER_BIN" "$INSTALL_DIR/monica-mdbx2-host"
 chmod 755 "$INSTALL_DIR/monica-mdbx2-host"
 
 cat > "$INSTALL_DIR/monica-host-wrapper.sh" <<EOF
-#!/bin/sh
 export LOCALAPPDATA="$APP_DATA_DIR"
 exec "$INSTALL_DIR/monica-mdbx2-host" "\$@"
 EOF

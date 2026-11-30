@@ -1,71 +1,73 @@
 #!/usr/bin/env node
-// Builds a Firefox package from the OFFICIAL release zip, so you do not need the
-// Rust/Emscripten WebAssembly toolchains. Result: dist-firefox/
-//
-// Run from the repo root:   node scripts/firefox-from-release.mjs
-//
-// What it does:
-//   1. downloads the release zip and checks its SHA-256 (stops on mismatch)
-//   2. unpacks it into dist/
-//   3. runs the project's own build-firefox.mjs and verify-firefox.mjs
-//   4. then edits dist-firefox/manifest.json: your add-on ID, the Mozilla
-//      data-collection declaration, and (optionally) a build number.
-//
-// It does NOT sign or upload anything. Signing is a separate, manual step.
-//
-// NOTE: the compiled engine inside the zip is the author's binary. Upgrading to
-// a newer release means changing RELEASE and SHA256 below (the hash is published
-// next to the zip on the GitHub release page).
 
 import { createHash } from 'node:crypto';
-import { mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync, readFileSync, cpSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { unzipSync } from 'fflate';
 
-// ---------------------------------------------------------------- settings --
-const RELEASE = '1.0.105';
-const SHA256 = '3c5b2e51d1d380a48f87909f74e64250df7b903e794bc8e4f91934c04b828292';
+const REPO = 'Monica-Pass/Monica-for-Extension';
 
-// YOUR add-on ID. Created once; NEVER change it after your first upload, or
-// Firefox treats the next build as a different add-on with its own empty vault.
+// Never change this after your first upload: a new ID means a new add-on with an empty vault.
 const ADDON_ID = '{cc51a01a-6dc9-4d27-817d-ec2f9dee1b62}';
 
-// 0 keeps the release version (1.0.105). Mozilla rejects an upload whose version
-// it has already seen for this ID, so bump this for every re-upload:
-// 1 -> 1.0.105.1, 2 -> 1.0.105.2, ...
+// Bump when re-uploading the same release (1.0.106 -> 1.0.106.1).
 const BUILD = 0;
 
-// Your declaration to Mozilla. required ["none"] = nothing is sent anywhere unless
-// you turn on a sync feature. optional = what WOULD leave your computer then.
-// Check that this matches how you actually use the extension.
+// Your declaration to Mozilla. Make sure it matches how you use the extension.
 const DATA_COLLECTION = {
   required: ['none'],
   optional: ['authenticationInfo', 'personallyIdentifyingInfo', 'financialAndPaymentInfo'],
 };
-// ----------------------------------------------------------------------------
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const url = `https://github.com/Monica-Pass/Monica-for-Extension/releases/download/v${RELEASE}/monica-extension-${RELEASE}.zip`;
 const die = (msg) => { console.error(`ERROR: ${msg}`); process.exit(1); };
 
 if (!/^(\{[0-9a-fA-F-]{36}\}|[A-Za-z0-9._-]+@[A-Za-z0-9._-]+)$/.test(ADDON_ID)) die(`Invalid ADDON_ID: ${ADDON_ID}`);
 if (ADDON_ID === 'monica@monica-pass.github.io') die('ADDON_ID is the author\'s ID. Use your own.');
 if (!Number.isInteger(BUILD) || BUILD < 0) die('BUILD must be a whole number, 0 or higher.');
 
-console.log(`==> Downloading release v${RELEASE}`);
-const res = await fetch(url, { redirect: 'follow' });
-if (!res.ok) die(`Download failed: HTTP ${res.status}`);
-const zip = new Uint8Array(await res.arrayBuffer());
+let release = (process.env.MONICA_RELEASE ?? '').replace(/^v/i, '');
+if (!release) {
+  console.log('==> Looking up the latest release');
+  const r = await fetch(`https://github.com/${REPO}/releases/latest`, { redirect: 'manual' });
+  const location = r.headers.get('location') ?? '';
+  const m = location.match(/\/releases\/tag\/v?(\d+\.\d+\.\d+)$/i);
+  if (!m) die(`Could not read the latest release version (HTTP ${r.status}, location: ${location || 'none'}).`);
+  release = m[1];
+}
+if (!/^\d+\.\d+\.\d+$/.test(release)) die(`Unexpected release version: ${release}`);
+console.log(`==> Release v${release}`);
+
+const base = `https://github.com/${REPO}/releases/download/v${release}/monica-extension-${release}.zip`;
+
+console.log('==> Downloading zip and published checksum');
+const [zipRes, sumRes] = await Promise.all([fetch(base, { redirect: 'follow' }), fetch(`${base}.sha256`, { redirect: 'follow' })]);
+if (!zipRes.ok) die(`Zip download failed: HTTP ${zipRes.status}`);
+if (!sumRes.ok) die(`Checksum download failed: HTTP ${sumRes.status}`);
+const zip = new Uint8Array(await zipRes.arrayBuffer());
+const expected = (await sumRes.text()).trim().match(/^([0-9a-f]{64})\b/i)?.[1]?.toLowerCase();
+if (!expected) die('Could not read a SHA-256 from the published checksum file.');
 
 const actual = createHash('sha256').update(zip).digest('hex');
-if (actual !== SHA256) die(`Checksum mismatch.\n  expected: ${SHA256}\n  actual:   ${actual}\nRefusing to continue.`);
-console.log('==> Checksum OK');
+if (actual !== expected) die(`Checksum mismatch.\n  expected: ${expected}\n  actual:   ${actual}\nRefusing to continue.`);
+console.log(`==> Checksum OK (${actual.slice(0, 16)}...)`);
 
-console.log('==> Unpacking into dist/');
-const dist = join(root, 'dist');
-rmSync(dist, { recursive: true, force: true });
+const work = join(root, '.tmp', 'release-src');
+rmSync(work, { recursive: true, force: true });
+mkdirSync(work, { recursive: true });
+
+console.log(`==> Fetching the project's Firefox scripts from tag v${release}`);
+for (const file of ['scripts/build-firefox.mjs', 'scripts/verify-firefox.mjs', 'package.json', 'public/manifest.json']) {
+  const r = await fetch(`https://raw.githubusercontent.com/${REPO}/v${release}/${file}`, { redirect: 'follow' });
+  if (!r.ok) die(`Could not fetch ${file} at v${release}: HTTP ${r.status}`);
+  mkdirSync(dirname(join(work, file)), { recursive: true });
+  writeFileSync(join(work, file), Buffer.from(await r.arrayBuffer()));
+}
+
+console.log('==> Unpacking the release');
+const dist = join(work, 'dist');
 mkdirSync(dist, { recursive: true });
 for (const [name, data] of Object.entries(unzipSync(zip))) {
   const target = resolve(dist, name);
@@ -75,13 +77,18 @@ for (const [name, data] of Object.entries(unzipSync(zip))) {
   writeFileSync(target, data);
 }
 
+const env = { ...process.env };
+delete env.MONICA_FIREFOX_DIST;
 for (const script of ['scripts/build-firefox.mjs', 'scripts/verify-firefox.mjs']) {
   console.log(`==> node ${script}`);
-  const r = spawnSync(process.execPath, [script], { cwd: root, stdio: 'inherit' });
+  const r = spawnSync(process.execPath, [script], { cwd: work, stdio: 'inherit', env });
   if (r.status !== 0) die(`${script} failed.`);
 }
 
-// The project's verifier expects the original manifest, so edit only after it ran.
+console.log('==> Copying to dist-firefox/');
+rmSync(join(root, 'dist-firefox'), { recursive: true, force: true });
+cpSync(join(work, 'dist-firefox'), join(root, 'dist-firefox'), { recursive: true });
+
 console.log('==> Editing dist-firefox/manifest.json');
 const manifestPath = join(root, 'dist-firefox', 'manifest.json');
 const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
