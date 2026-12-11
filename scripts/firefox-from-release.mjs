@@ -2,7 +2,7 @@
 
 import { createHash } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync, readFileSync, cpSync } from 'node:fs';
-import { dirname, join, resolve, sep } from 'node:path';
+import { dirname, join, posix, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { unzipSync } from 'fflate';
@@ -59,12 +59,25 @@ rmSync(work, { recursive: true, force: true });
 mkdirSync(work, { recursive: true });
 
 console.log(`==> Fetching the project's Firefox scripts from tag v${release}`);
-for (const file of ['scripts/build-firefox.mjs', 'scripts/verify-firefox.mjs', 'package.json', 'public/manifest.json']) {
+const pending = ['scripts/build-firefox.mjs', 'scripts/verify-firefox.mjs', 'package.json', 'public/manifest.json'];
+const fetched = new Set();
+while (pending.length) {
+  const file = pending.pop();
+  if (fetched.has(file)) continue;
+  fetched.add(file);
   const r = await fetch(`https://raw.githubusercontent.com/${REPO}/v${release}/${file}`, { redirect: 'follow' });
   if (!r.ok) die(`Could not fetch ${file} at v${release}: HTTP ${r.status}`);
+  const body = Buffer.from(await r.arrayBuffer());
   mkdirSync(dirname(join(work, file)), { recursive: true });
-  writeFileSync(join(work, file), Buffer.from(await r.arrayBuffer()));
+  writeFileSync(join(work, file), body);
+  if (!file.endsWith('.mjs')) continue;
+  for (const [, spec] of body.toString('utf8').matchAll(/(?:from|import)\s*\(?\s*['"](\.{1,2}\/[^'"]+)['"]/g)) {
+    const dep = posix.normalize(posix.join(posix.dirname(file), spec));
+    if (dep.startsWith('..')) die(`Unexpected import outside the repo: ${spec} in ${file}`);
+    pending.push(dep);
+  }
 }
+console.log(`    ${[...fetched].join(', ')}`);
 
 console.log('==> Unpacking the release');
 const dist = join(work, 'dist');
