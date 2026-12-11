@@ -9,16 +9,41 @@ import { closePasskeyPrompt, renderPasskeyPrompt } from "./passkey-prompt";
 import { initializeUiLocale, translateRuntimeError } from "../i18n/runtime";
 import { installInlineAutofill } from "./inline-autofill";
 import type { InlineAutofillResult } from "../autofill/inline-contract";
+import { extensionContextUnavailable, isInvalidatedExtensionError, passkeyFailureGuidance, PASSKEY_REFRESH_GUIDANCE } from '../passkey/diagnostics';
+import { renderPasskeyNotice } from './passkey-notice';
+import { tr } from '../i18n/runtime';
 
 installWalletFocusTracking();
+// Cache application labels while this context can still read extension resources.
+// A page may first request a Passkey only after the extension has been reloaded.
+void initializeUiLocale().catch(() => undefined);
 const inlineAutofill = installInlineAutofill({
   query: sessionId => sendRuntime<InlineAutofillResult>({ type: "AUTOFILL_INLINE_QUERY", sessionId }),
   fill: (sessionId, itemId) => sendRuntime({ type: "AUTOFILL_INLINE_FILL", sessionId, itemId }),
-  openManager: sessionId => sendRuntime({ type: "AUTOFILL_INLINE_OPEN", sessionId })
+  openManager: sessionId => sendRuntime({ type: "AUTOFILL_INLINE_OPEN", sessionId }),
+  openPicker: sessionId => sendRuntime({ type: "AUTOFILL_PICKER_OPEN", sessionId })
 });
 
 chrome.runtime.onMessage.addListener((message: { type?: string; credential?: FillCredentialInput; context?: SavePromptContext | null; wallet?: WalletFillPayload; expectedOrigin?: string; candidateId?: string; sessionId?: string }, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id || !sender.url?.startsWith(chrome.runtime.getURL("")) || sender.tab !== undefined) return false;
+  if (message?.type === "MONICA_INLINE_HOLD" && message.sessionId) {
+    sendResponse({ ok: inlineAutofill.holdForPicker(message.sessionId) });
+    return false;
+  }
+  if (message?.type === "MONICA_PICKER_CONTEXT" && message.sessionId) {
+    void inlineAutofill.pickerContext(message.sessionId).then(context => sendResponse({ ok: Boolean(context), context })).catch(() => sendResponse({ ok: false }));
+    return true;
+  }
+  if (message?.type === "MONICA_PICKER_CANCEL" && message.sessionId) {
+    inlineAutofill.cancelPicker(message.sessionId);
+    sendResponse({ ok: true });
+    return false;
+  }
+  if (message?.type === "MONICA_FILL_PICKER_CREDENTIAL" && message.sessionId) {
+    if (message.expectedOrigin !== location.origin) return void sendResponse({ ok: false });
+    sendResponse(inlineAutofill.applyPickerCredential(message.sessionId, message.credential || {}));
+    return false;
+  }
   if (message?.type === "MONICA_INLINE_INVALIDATE") {
     inlineAutofill.dismiss();
     return false;
@@ -78,6 +103,12 @@ let currentPasskeyRequestId: string | undefined;
 window.addEventListener("message", (event) => {
   if (event.source !== window || event.origin !== location.origin || !event.data?.requestId) return;
   const requestId = String(event.data.requestId);
+  if (requestId.length > 128) return;
+  if ((event.data.source === 'monica-passkey-ready-check' || event.data.source === 'monica-passkey-page') && extensionContextUnavailable()) {
+    renderPasskeyNotice(PASSKEY_REFRESH_GUIDANCE);
+    window.postMessage({ source: 'monica-passkey-extension', requestId, error: tr(PASSKEY_REFRESH_GUIDANCE), name: 'NotAllowedError' }, location.origin);
+    return;
+  }
   if (event.data.source === "monica-passkey-ready-check") {
     window.postMessage({ source: "monica-passkey-extension", requestId, ready: true }, location.origin);
     return;
@@ -197,9 +228,16 @@ async function handlePasskeyRequest(requestId: string, request: PasskeyRequest):
         result = await sendRuntimeWithTransportRetry<PasskeyResult>({ type: "PASSKEY_ACCEPT", candidateId: context.candidateId, itemId, providerId }, 2);
       } catch (error) {
         if (settled) return;
+        if (isInvalidatedExtensionError(error)) {
+          rejectPage({ message: tr(PASSKEY_REFRESH_GUIDANCE), name: 'NotAllowedError' });
+          closePasskeyPrompt();
+          renderPasskeyNotice([PASSKEY_REFRESH_GUIDANCE, passkeyFailureGuidance('PASSKEY_COMMIT_UNKNOWN')]);
+          return;
+        }
         if (error instanceof RuntimeRequestError && error.code === "PASSKEY_UNAVAILABLE") {
           rejectPage({ message: error.message, name: "NotSupportedError" });
           closePasskeyPrompt();
+          renderPasskeyNotice(passkeyFailureGuidance(error.code));
           return;
         }
         if (error instanceof RuntimeRequestError && (error.code === "PASSKEY_CANCELLED" || error.code === "PASSKEY_EXCLUDED")) {
@@ -208,6 +246,7 @@ async function handlePasskeyRequest(requestId: string, request: PasskeyRequest):
             : requestedCancellation || { message: error.message, name: "NotAllowedError" as const };
           rejectPage(reason);
           closePasskeyPrompt();
+          if (error.code === 'PASSKEY_EXCLUDED') renderPasskeyNotice(passkeyFailureGuidance(error.code));
           return;
         }
         if (error instanceof RuntimeRequestError && error.code !== "PASSKEY_COMMIT_UNKNOWN") accepting = false;
@@ -226,7 +265,13 @@ async function handlePasskeyRequest(requestId: string, request: PasskeyRequest):
     if (currentPasskeyRequestId === requestId) currentPasskeyRequestId = undefined;
     const cancellation = pendingPasskeyCancellations.get(requestId);
     pendingPasskeyCancellations.delete(requestId);
+    if (!cancellation && isInvalidatedExtensionError(error)) {
+      renderPasskeyNotice(PASSKEY_REFRESH_GUIDANCE);
+      window.postMessage({ source: 'monica-passkey-extension', requestId, error: tr(PASSKEY_REFRESH_GUIDANCE), name: 'NotAllowedError' }, location.origin);
+      return;
+    }
     const code = error instanceof RuntimeRequestError ? error.code : undefined;
+    if (!cancellation && code && code !== 'PASSKEY_CANCELLED') renderPasskeyNotice(passkeyFailureGuidance(code));
     const name = cancellation?.name || (code === "PASSKEY_EXCLUDED"
       ? "InvalidStateError"
       : code === "VAULT_LOCKED" || code === "PASSKEY_UNAVAILABLE" || !(error instanceof RuntimeRequestError)
@@ -308,7 +353,7 @@ async function sendRuntimeWithTransportRetry<T>(request: unknown, retries: numbe
     try {
       return await sendRuntime<T>(request);
     } catch (error) {
-      if (error instanceof RuntimeRequestError || attempt === retries) throw error;
+      if (error instanceof RuntimeRequestError || isInvalidatedExtensionError(error) || attempt === retries) throw error;
       lastError = error;
       await new Promise((resolve) => window.setTimeout(resolve, 25 * (attempt + 1)));
     }

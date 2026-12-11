@@ -5,6 +5,7 @@ import { assertWritableSshKeyData } from "../../core/ssh-key-data";
 import { assertPortablePasswordHistory } from '../../core/password-history';
 import { preserveLocalWalletContentOrder } from '../../core/wallet-content-order';
 import { assertKnownBitwardenCipher, bitwardenSshComparableData, decodeBitwardenCipher, encodeBitwardenCipher, encodeBitwardenPasskeyCipher, mergeBitwardenCipherProjection, mergeBitwardenCustomFieldOccurrences, mergeBitwardenSshLocalMetadata, resolveBitwardenCipherKey } from "./bitwarden-cipher-codec";
+import { extractBitwardenUserId, resolveBitwardenUserId, withBitwardenEncryptedFor } from "./bitwarden-cipher-protocol";
 import { bitwardenOrganizationRecords, resolveBitwardenOrganizationKeys } from "./bitwarden-organization";
 import { decryptBitwardenString, encryptBitwardenString, reuseBitwardenCryptoKey, type BitwardenSymmetricKey } from "./bitwarden-crypto";
 import { generateOtpUri } from "../../core/totp";
@@ -55,6 +56,7 @@ export class BitwardenProvider implements ProviderAdapter {
       && !localScoped.some(item => item.updatedAt !== providerReference(item, account.id)?.revision);
     const synced = prefetched && mayReuse ? prefetched : await this.syncCache.read(account.id, session, context.syncHint, mayReuse, context.signal);
     session = synced.session;
+    let cachedUserId = extractBitwardenUserId(synced.payload, account.config);
     // An unchanged Cipher revision does not mean its attachment was readable on
     // the previous attempt. Retry incomplete Steam projections from the snapshot.
     const incompleteSteam = localScoped.some(item => item.kind === 'login' && isSteamMaFileLogin(item)
@@ -81,7 +83,7 @@ export class BitwardenProvider implements ProviderAdapter {
     if (!rawCiphers.length && hasExistingBaseline && !context.allowEmptyRemote && !verifiedEmptyDelta) {
       return {
         items: context.localItems,
-        accountPatch: { lastError: "Bitwarden 返回空密码库，已启用防误删保护。", config: bitwardenAccountConfig(session, synced.payload), requiresEmptyRemoteConfirmation: true },
+        accountPatch: { lastError: "Bitwarden 返回空密码库，已启用防误删保护。", config: bitwardenAccountConfig(session, synced.payload, cachedUserId), requiresEmptyRemoteConfirmation: true },
         conflicts: [{ itemId: account.id, reason: "Bitwarden 返回空密码库，但本地存在已同步项目。" }],
         warnings: ["Bitwarden 返回空密码库，未删除本地缓存；请确认服务器状态后重试。"],
         sourceRecords: await bitwardenSourceRecords(rawCiphers, account.id)
@@ -92,12 +94,13 @@ export class BitwardenProvider implements ProviderAdapter {
         items: context.localItems,
         accountPatch: {
           lastError: "Bitwarden 空密码库确认已暂停：浏览器仍有未同步修改。",
-          config: bitwardenAccountConfig(session, synced.payload),
+          config: bitwardenAccountConfig(session, synced.payload, cachedUserId),
           requiresEmptyRemoteConfirmation: true
         },
         conflicts: unsynchronizedForEmptyRemote.map((local) => ({
           itemId: local.id,
           reason: "服务器为空，但此项目仍有未同步修改；已保留完整本地缓存。",
+          remoteDeletedId: providerReference(local, account.id)?.remoteId,
           local
         })),
         warnings: ["Bitwarden 空密码库确认未生效；请先处理本地修改或同步冲突。"],
@@ -105,6 +108,13 @@ export class BitwardenProvider implements ProviderAdapter {
       };
     }
 
+    const ensureUserId = async (): Promise<string> => {
+      if (cachedUserId) return cachedUserId;
+      const resolved = await resolveBitwardenUserId(this.client, session, { syncPayload: synced.payload, accountConfig: account.config, signal: context.signal });
+      session = resolved.session;
+      cachedUserId = resolved.userId;
+      return cachedUserId;
+    };
     const vaultKey = reuseBitwardenCryptoKey(this.client.vaultKey(session));
     const resolvedFolderNames = await bitwardenFolderNames(synced.payload, vaultKey);
     const organizations = await resolveBitwardenOrganizationKeys(synced.payload, vaultKey);
@@ -243,7 +253,13 @@ export class BitwardenProvider implements ProviderAdapter {
       const remoteId = receipt.remoteId ? baseCipherId(receipt.remoteId) : undefined;
       if (receipt.operation === "delete") {
         const raw = remoteId ? rawByCipherId.get(remoteId) : undefined;
-        if ((!raw || Boolean(stringValue(raw, "DeletedDate", "deletedDate"))) && receipt.remoteId) {
+        // Removing a FIDO2 child updates its parent Cipher rather than trashing
+        // it. Only a readable parent with that exact child absent proves success.
+        const siblings = remoteItems.filter(item => baseCipherId(providerReference(item, account.id)?.remoteId) === remoteId);
+        const removedPasskey = local?.kind === 'passkey' && receipt.remoteId === providerReference(local, account.id)?.remoteId
+          && Boolean(remoteId && !skippedCipherIds.has(remoteId)) && siblings.some(item => item.kind === 'login')
+          && !findEquivalent(local, siblings);
+        if ((!raw || Boolean(stringValue(raw, "DeletedDate", "deletedDate")) || removedPasskey) && receipt.remoteId) {
           await registerAcknowledgement(receipt, { mutationId: receipt.mutationId, itemId: receipt.itemId, operation: "delete", remoteId: receipt.remoteId });
         } else if (raw && remoteId) {
           // The previous request may have committed and then been restored on
@@ -373,7 +389,8 @@ export class BitwardenProvider implements ProviderAdapter {
               { mutationId: pending.id, itemId: local.id, operation: "delete", remoteId: providerReference(local, account.id)!.remoteId! }
             );
           } else {
-            conflicts.push({ itemId: local.id, reason: "此项目已在 Bitwarden 删除，但浏览器中也有未同步修改。", local });
+            conflicts.push({ itemId: local.id, reason: "此项目已在 Bitwarden 删除，但浏览器中也有未同步修改。", local,
+              remoteDeletedId: providerReference(local, account.id)?.remoteId });
           }
         }
         merged.push(...workingLocals.filter((item) => itemChanged(item, account.id)));
@@ -470,6 +487,7 @@ export class BitwardenProvider implements ProviderAdapter {
         }
         // Enforce the server's optimistic concurrency check, including the read/write race
         // between two devices incrementing a historical nonzero FIDO2 counter.
+        payload = withBitwardenEncryptedFor(payload, await ensureUserId());
         payload.lastKnownRevisionDate = stringValue(current.raw, "RevisionDate", "revisionDate");
         await markMutationsAttempted(context, changes, pendingByItemId);
         const updated = await this.client.updateCipher(session, cipherId, payload, context.signal);
@@ -488,13 +506,19 @@ export class BitwardenProvider implements ProviderAdapter {
         for (const change of changes) {
           const pending = pendingByItemId?.get(change.id);
           const candidate = decoded.items.find((item) => findEquivalent(change, [item]));
-          const remoteId = candidate && providerReference(candidate, account.id)?.remoteId;
+          const removedPasskey = change.kind === 'passkey' && change.deletedAt && pending?.operation === 'delete'
+            && !candidate && !decoded.warning && !decoded.historyWarning && decoded.items.some(item => item.kind === 'login');
+          const remoteId = candidate ? providerReference(candidate, account.id)?.remoteId
+            : removedPasskey ? providerReference(change, account.id)?.remoteId : undefined;
           if (pending && remoteId) {
             await registerAcknowledgement(receiptsByMutationId.get(pending.id), { mutationId: pending.id, itemId: change.id, operation: pending.operation, remoteId }, candidate);
           }
         }
       } catch (error) {
-        for (const local of changes) conflicts.push({ itemId: local.id, reason: errorMessage(error), local, remote: findEquivalent(local, remotes) });
+        for (const local of changes) {
+          const remote = findEquivalent(local, remotes);
+          conflicts.push({ itemId: local.id, reason: errorMessage(error), local, remote, ...(remote ? {} : { uploadFailed: true as const }) });
+        }
         merged.push(...workingLocals, ...remotes.filter((remote) => !workingLocals.some((local) => Boolean(findEquivalent(local, [remote])))));
       }
     }
@@ -507,8 +531,9 @@ export class BitwardenProvider implements ProviderAdapter {
       }
       try {
         if (local.kind === 'passkey') assertWritableBitwardenPasskey(local);
+        const userId = await ensureUserId();
         await markMutationsAttempted(context, [local], pendingByItemId);
-        const created = await this.createWithSession(session, account.id, local, context.signal);
+        const created = await this.createWithSession(session, account.id, local, context.signal, userId, account.config);
         session = created.session;
         const createdCipherId = baseCipherId(providerReference(created.item, account.id)?.remoteId);
         if (createdCipherId) rawByCipherId.set(createdCipherId, created.raw);
@@ -520,7 +545,7 @@ export class BitwardenProvider implements ProviderAdapter {
           await registerAcknowledgement(receiptsByMutationId.get(pending.id), { mutationId: pending.id, itemId: local.id, operation: pending.operation, remoteId }, createdItem);
         }
       } catch (error) {
-        conflicts.push({ itemId: local.id, reason: errorMessage(error), local });
+        conflicts.push({ itemId: local.id, reason: errorMessage(error), local, uploadFailed: true });
         merged.push(local);
       }
     }
@@ -531,7 +556,7 @@ export class BitwardenProvider implements ProviderAdapter {
     return {
       items: merged,
       accountPatch: {
-        config: bitwardenAccountConfig(session, synced.payload),
+        config: bitwardenAccountConfig(session, synced.payload, cachedUserId),
         lastSyncAt: context.now,
         lastError: conflicts.length ? `发现 ${conflicts.length} 个 Bitwarden 同步冲突。` : undefined,
         requiresEmptyRemoteConfirmation: false,
@@ -549,7 +574,7 @@ export class BitwardenProvider implements ProviderAdapter {
 
   async create(account: ProviderAccount, item: VaultItem, signal?: AbortSignal): Promise<VaultItem> {
     assertWritableBitwardenItem(item);
-    return (await this.createWithSession(readSession(account), account.id, item, signal)).item;
+    return (await this.createWithSession(readSession(account), account.id, item, signal, undefined, account.config)).item;
   }
 
   async update(account: ProviderAccount, item: VaultItem, signal?: AbortSignal): Promise<VaultItem> {
@@ -575,8 +600,11 @@ export class BitwardenProvider implements ProviderAdapter {
     const payloadItem = item.kind === "totp"
       ? projectTotpIntoLogin(decodedCurrent.items.find((candidate): candidate is LoginItem => candidate.kind === "login") || createLoginFromTotp(item), item)
       : item;
-    const payload = payloadItem.kind === "passkey" ? await encodeBitwardenPasskeyCipher(payloadItem, cipherKey, raw) : await encodeBitwardenCipher(payloadItem, cipherKey, raw);
+    const resolvedUser = await resolveBitwardenUserId(this.client, session, { syncPayload: current.payload, accountConfig: account.config, signal });
+    session = resolvedUser.session;
+    const encoded = payloadItem.kind === "passkey" ? await encodeBitwardenPasskeyCipher(payloadItem, cipherKey, raw) : await encodeBitwardenCipher(payloadItem, cipherKey, raw);
     // Enforce the server's optimistic concurrency check, matching the sync write path.
+    const payload = withBitwardenEncryptedFor(encoded, resolvedUser.userId);
     payload.lastKnownRevisionDate = stringValue(raw, "RevisionDate", "revisionDate");
     const response = await this.client.updateCipher(session, cipherId, payload, signal);
     const decoded = await decodeBitwardenCipher(response.payload, account.id, ownerKey);
@@ -604,10 +632,11 @@ export class BitwardenProvider implements ProviderAdapter {
     const organizations = await resolveBitwardenOrganizationKeys(current.payload, vaultKey);
     const ownerKey = requireCipherOwnerKey(raw, vaultKey, organizations.keys);
     const cipherKey = await resolveBitwardenCipherKey(raw, ownerKey);
-    const payload = await encodeBitwardenPasskeyCipher(item, cipherKey, raw, "delete");
+    const resolvedUser = await resolveBitwardenUserId(this.client, current.session, { syncPayload: current.payload, accountConfig: account.config, signal });
+    const payload = withBitwardenEncryptedFor(await encodeBitwardenPasskeyCipher(item, cipherKey, raw, "delete"), resolvedUser.userId);
     // Enforce the server's optimistic concurrency check, matching the sync write path.
     payload.lastKnownRevisionDate = stringValue(raw, "RevisionDate", "revisionDate");
-    await this.client.updateCipher(current.session, cipherId, payload, signal);
+    await this.client.updateCipher(resolvedUser.session, cipherId, payload, signal);
   }
 
   private async restoreCipher(
@@ -623,17 +652,24 @@ export class BitwardenProvider implements ProviderAdapter {
     return { session: restored.session, raw: payload };
   }
 
-  private async createWithSession(session: BitwardenSessionConfig, providerId: string, item: VaultItem, signal?: AbortSignal): Promise<{ session: BitwardenSessionConfig; item: VaultItem; items: VaultItem[]; raw: Record<string, unknown> }> {
+  private async createWithSession(session: BitwardenSessionConfig, providerId: string, item: VaultItem, signal?: AbortSignal, userId?: string, accountConfig?: Record<string, unknown>): Promise<{ session: BitwardenSessionConfig; item: VaultItem; items: VaultItem[]; raw: Record<string, unknown> }> {
     assertWritableBitwardenItem(item);
     if (item.kind === 'passkey') assertWritableBitwardenPasskey(item);
     if (item.kind === 'login') assertPortablePasswordHistory(item);
     if (item.kind === 'login') assertWritableSshKeyData(item.sshKeyData);
+    let resolvedUserId = userId;
+    if (!resolvedUserId) {
+      const resolved = await resolveBitwardenUserId(this.client, session, { accountConfig, signal });
+      session = resolved.session;
+      resolvedUserId = resolved.userId;
+    }
     const routed = await this.ensureCategoryFolder(session, providerId, item, signal);
     session = routed.session;
     item = routed.item;
     const vaultKey = this.client.vaultKey(session);
     const payloadItem = item.kind === "totp" ? createLoginFromTotp(item) : item;
-    const payload = payloadItem.kind === "passkey" ? await encodeBitwardenPasskeyCipher(payloadItem, vaultKey) : await encodeBitwardenCipher(payloadItem, vaultKey);
+    const encoded = payloadItem.kind === "passkey" ? await encodeBitwardenPasskeyCipher(payloadItem, vaultKey) : await encodeBitwardenCipher(payloadItem, vaultKey);
+    const payload = withBitwardenEncryptedFor(encoded, resolvedUserId);
     const response = await this.client.createCipher(session, payload, signal);
     requireBitwardenMutationRevision(response.payload, undefined, "创建");
     const decoded = await decodeBitwardenCipher(response.payload, providerId, vaultKey);
@@ -1004,7 +1040,7 @@ function arrayValue(raw: Record<string, unknown>, ...names: string[]): unknown[]
 }
 
 /** Persist only non-sensitive account metadata from the latest sync response. */
-function bitwardenAccountConfig(session: BitwardenSessionConfig, payload: Record<string, unknown>): Record<string, unknown> {
+function bitwardenAccountConfig(session: BitwardenSessionConfig, payload: Record<string, unknown>, userId?: string): Record<string, unknown> {
   const profile = record(value(payload, "Profile", "profile"));
   const organizations = bitwardenOrganizationRecords(payload).map((organization) => ({
     id: stringValue(organization, "Id", "id"),
@@ -1023,7 +1059,9 @@ function bitwardenAccountConfig(session: BitwardenSessionConfig, payload: Record
   return {
     ...session,
     accountState: {
-      userId: stringValue(profile, "Id", "id") || undefined,
+      // The authenticated profile fallback may be newer than /sync. Missing or
+      // invalid profile IDs must not discard a previously validated identity.
+      userId: extractBitwardenUserId(payload, { accountState: { userId } }),
       organizations,
       policies,
       serverRevision: stringValue(payload, "RevisionDate", "revisionDate", "ServerRevision", "serverRevision") || undefined,

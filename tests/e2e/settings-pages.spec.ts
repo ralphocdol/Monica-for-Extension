@@ -8,24 +8,24 @@ async function send(page: Page, request: object): Promise<any> {
   const result = await page.evaluate(input => chrome.runtime.sendMessage(input), request);
   expect(result.ok, result.error).toBe(true); return result.data;
 }
-async function setup(page: Page) {
-  await page.addInitScript(() => {
+async function setup(page: Page, masterPassword = '') {
+  await page.addInitScript((initialMode) => {
     const original = chrome.runtime.sendMessage.bind(chrome.runtime);
-    let mode = 'device-key';
+    let mode = initialMode;
     chrome.runtime.sendMessage = (async (message: {type: string; newPassword?: string}) => {
       if (message.type === 'VAULT_HELLO_STATUS') return { ok: true, data: {native: {available: false, supported: false, reason: 'Synthetic UI fixture'}, vaultEnrolled: false, bindingConsistent: true, protectionMode: mode, unlockAvailable: false} };
       const result = await original(message);
       if (result.ok && message.type === 'VAULT_CHANGE_MASTER_PASSWORD') mode = message.newPassword ? 'master-password' : 'device-key';
       return result;
     }) as typeof chrome.runtime.sendMessage;
-  });
-  await send(page, {type: 'VAULT_SETUP', masterPassword: ''});
+  }, masterPassword ? 'master-password' : 'device-key');
+  await send(page, {type: 'VAULT_SETUP', masterPassword});
   await page.reload();
   await page.getByRole('button', {name: '设置与备份', exact: true}).click();
 }
 
 async function expectCenteredSwitches(page: Page) {
-  const rows = page.locator('.automatic-sync-row, .inline-autofill-setting-row, .cli-integration-setting-row');
+  const rows = page.locator('.automatic-sync-row, .inline-autofill-setting-row, .passkey-prf-row');
   await expect(rows).toHaveCount(3);
   for (const row of await rows.all()) {
     const geometry = await row.evaluate(node => {
@@ -40,13 +40,13 @@ async function expectCenteredSwitches(page: Page) {
 }
 
 test('common settings act directly while grouped configuration pages retain focus and fit at 320px', async ({}, info) => {
-  const extension = path.resolve('dist');
+  const extension = path.resolve(process.env.MONICA_UX_EXTENSION || 'dist');
   const context = await launchEdgeContext(info.outputPath('profile'), {locale: 'zh-CN', colorScheme: 'dark', reducedMotion: 'reduce', viewport: {width: 1180, height: 1000},
     args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`]});
   try {
     const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
     const page = await context.newPage(); await page.goto(`chrome-extension://${new URL(worker.url()).host}/index.html`);
-    await setup(page);
+    await setup(page, 'Synthetic current master password');
     const home = page.locator('[data-settings-page="home"]');
     const ids = ['appearance', 'exclusions', 'protection', 'transfer', 'backup', 'wifi-sync', 'diagnostics', 'updates'];
     await expect(home.locator('[data-settings-entry]')).toHaveCount(ids.length);
@@ -117,7 +117,48 @@ test('common settings act directly while grouped configuration pages retain focu
       await home.locator(`[data-settings-entry="${id}"]`).click();
       const secondary = page.locator(`[data-settings-page="${id}"]`);
       await expect(secondary).toBeVisible(); await expect(secondary.locator('h1')).toBeFocused();
-      await expect(secondary.locator('m3e-expansion-panel,m3e-dialog,[role="dialog"]')).toHaveCount(0);
+      await expect(secondary.locator('m3e-dialog,[role="dialog"]')).toHaveCount(0);
+      if (id === 'protection') {
+        const details = secondary.locator('m3e-expansion-panel');
+        await expect(details).toHaveCount(4);
+        await expect(secondary.locator('m3e-expansion-panel[open]')).toHaveCount(0);
+        // Routine settings remain visible while password inputs stay unmounted.
+        await expect(details.locator('input,m3e-button,m3e-switch,m3e-filter-chip')).toHaveCount(0);
+        const change = secondary.getByRole('button', {name: '更改保护方式', exact: true});
+        await expect(change).toHaveAttribute('aria-expanded', 'false');
+        await expect(secondary.getByLabel('新主密码（可选）', {exact: true})).toHaveCount(0);
+        await expect(secondary.getByRole('heading', {name: '自动锁定', exact: true})).toBeVisible();
+        await page.screenshot({path: info.outputPath('protection-idle.png')});
+        await change.click();
+        const oldPassword = secondary.getByLabel('当前主密码', {exact: true});
+        await oldPassword.fill('Temporary synthetic secret');
+        await expect(secondary.getByText('留空新主密码并保存可切换为设备密钥模式。')).toBeVisible();
+        await page.screenshot({path: info.outputPath('protection-open.png')});
+        await secondary.getByRole('button', {name: '取消', exact: true}).click();
+        await expect(oldPassword).toHaveCount(0);
+        await change.click();
+        await expect(oldPassword).toHaveValue('');
+        await secondary.getByRole('button', {name: '取消', exact: true}).click();
+      } else if (id === 'wifi-sync') {
+        const preferences = secondary.locator('[data-nearby-preferences]');
+        await expect(preferences).not.toHaveAttribute('open');
+        await expect(secondary.getByRole('button', {name: '显示本机邀请', exact: true})).toBeEnabled();
+        await expect(secondary.getByRole('textbox', {name: '设备名称', exact: true})).not.toBeVisible();
+        await preferences.locator('[slot="header"]').click();
+        await expect(secondary.getByRole('textbox', {name: '设备名称', exact: true})).toBeVisible();
+      } else if (['diagnostics', 'updates', 'transfer', 'backup'].includes(id)) {
+        if (id === 'backup') await secondary.locator('.legacy-backup-options > summary').click();
+        const guides = secondary.locator(id === 'updates' ? '.update-unpacked m3e-expansion-panel' : 'm3e-expansion-panel');
+        await expect(guides).toHaveCount(1);
+        await expect(guides).not.toHaveAttribute('open');
+        await expect(guides.locator('input,m3e-button,m3e-switch,m3e-filter-chip')).toHaveCount(0);
+        await guides.locator('[slot="header"]').click();
+        await expect(guides).toHaveAttribute('open', '');
+        await guides.locator('[slot="header"]').click();
+        await expect(guides).not.toHaveAttribute('open');
+      } else {
+        await expect(secondary.locator('m3e-expansion-panel')).toHaveCount(0);
+      }
       await secondary.locator('[data-settings-back]').click();
       await expect(home.locator(`[data-settings-entry="${id}"]`)).toBeFocused();
     }
@@ -143,9 +184,10 @@ test('common settings act directly while grouped configuration pages retain focu
       await secondary.locator('[data-settings-back]').click({trial: true});
       await page.screenshot({path: info.outputPath(`${id}-320-200-top.png`)});
       if (id === 'protection') {
+        await secondary.getByRole('button', {name: '更改保护方式', exact: true}).click();
         const labels = await secondary.locator('.settings-password-field > label').evaluateAll(nodes => nodes.map(node => node.scrollWidth <= node.clientWidth + 1 && node.scrollHeight <= node.clientHeight + 1));
         expect(labels).toEqual([true, true, true]);
-        await secondary.getByRole('button', {name: '更改主密码', exact: true}).click({trial: true});
+        await secondary.getByRole('button', {name: '保存保护方式', exact: true}).click({trial: true});
         await page.screenshot({path: info.outputPath('protection-320-200-bottom.png')});
       }
       if (id === 'protection') await expect(secondary.getByRole('heading', {name: 'Windows Hello', exact: true})).toBeVisible();
@@ -164,7 +206,7 @@ test('common settings act directly while grouped configuration pages retain focu
 });
 
 test('secondary settings retain autofill exclusions, toggles, protection changes and portable backup export', async ({}, info) => {
-  const extension = path.resolve('dist');
+  const extension = path.resolve(process.env.MONICA_UX_EXTENSION || 'dist');
   const context = await launchEdgeContext(info.outputPath('profile'), {locale: 'zh-CN', reducedMotion: 'reduce', viewport: {width: 1180, height: 950},
     args: [`--disable-extensions-except=${extension}`, `--load-extension=${extension}`]});
   try {
@@ -187,12 +229,18 @@ test('secondary settings retain autofill exclusions, toggles, protection changes
     await expect(page.locator('.site-policy-lists')).not.toContainText('cancelled.example.test'); await back();
     await open('protection');
     const secret = 'Synthetic settings master password';
-    await page.getByLabel('新主密码（可选）', {exact: true}).fill(secret);
+    await page.getByRole('button', {name: '更改保护方式', exact: true}).click();
+    await expect(page.getByLabel('当前主密码', {exact: true})).toHaveCount(0);
+    await expect(page.getByRole('button', {name: '保存保护方式', exact: true})).toBeDisabled();
+    await page.getByLabel('新主密码', {exact: true}).fill(secret);
     await page.getByLabel('确认新主密码', {exact: true}).fill(secret);
-    await page.getByRole('button', {name: '更改主密码', exact: true}).click();
+    await page.getByRole('button', {name: '保存保护方式', exact: true}).click();
     await expect(home).toBeVisible(); await open('protection');
+    await expect(page.getByLabel('新主密码（可选）', {exact: true})).toHaveCount(0);
+    await page.getByRole('button', {name: '更改保护方式', exact: true}).click();
     await expect(page.getByLabel('新主密码（可选）', {exact: true})).toHaveValue('');
     await back(); await open('backup');
+    await page.locator('.legacy-backup-options > summary').click();
     await page.getByRole('button', {name: '导出加密整库备份', exact: true}).click();
     const dialog = dialogContent(page, {name: '导出加密整库备份', exact: true});
     await dialog.getByLabel('当前主密码', {exact: true}).fill(secret);

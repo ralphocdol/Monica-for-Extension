@@ -350,6 +350,7 @@ export interface PasskeyItem extends VaultItemBase {
   /** Original Bitwarden KeyAlgorithm text, retained for lossless round-trips. */
   keyAlgorithm?: string;
   publicKey: string;
+  /** PKCS#8, or Android's protected monica-passkey-blobs-v1 bundle. Never unwrap in key-only exporters. */
   privateKeyPkcs8?: string;
   /** Non-secret projection of an unresolved device reference; never grants signing capability. */
   keyMaterialHint?: "device-reference";
@@ -445,6 +446,14 @@ export interface ProviderConflictInput {
   reason: string;
   /** Recovery retained data that ordinary refresh must not silently discard. */
   requiresExplicitResolution?: true;
+  /** Local write/upload failed and the item was never confirmed on the remote server. */
+  uploadFailed?: true;
+  /** A complete provider read observed this previously bound remote ID missing. */
+  remoteDeletedId?: string;
+  nativeReview?: true;
+  nativeReviewed?: true;
+  nativePending?: true;
+  nativeStopped?: true;
   local?: VaultItem;
   remote?: VaultItem;
 }
@@ -463,12 +472,25 @@ export interface ProviderConflictSummary {
   id: string;
   providerId: string;
   reason: string;
+  uploadFailed?: true;
+  /** Revalidated against the current item and pending writes by the vault. */
+  remoteDeleted?: true;
   local?: { title: string };
   remote?: { title: string };
   detectedAt: string;
+  nativeReview?: true;
+  nativeReviewed?: true;
+  nativePending?: true;
+  nativeStopped?: true;
 }
 
-export type ProviderConflictResolution = "keep-local" | "use-remote";
+export interface NativeRecoverySource {
+  providerId: string;
+  name: string;
+  outcome: 'committed' | 'unchanged' | 'rejected' | 'prepared' | 'unrecorded' | 'retired' | 'unavailable';
+}
+
+export type ProviderConflictResolution = "keep-local" | "use-remote" | "review-project" | "inspect-draft" | "discard-draft" | "query-recovery" | "stop-recovery";
 
 export interface ProviderDiagnostic {
   at: string;
@@ -504,9 +526,13 @@ export interface ProviderDiagnosticExport {
 import type { BlockedFieldSignatureRecord } from "../autofill/field-policy";
 
 export interface VaultState {
+  /** Prepared/committed native intents, encrypted with the extension vault. */
+  mdbx2LocalWrites?: import('../providers/mdbx2/local-write-journal').Mdbx2LocalWrite[];
+  mdbx2LocalWriteAcks?: import('../providers/mdbx2/local-write-journal').Mdbx2LocalWriteAck[];
   /** Local device identity and peer trust; excluded when restoring a portable backup. */
   nearbyPreferences?: import('../nearby/preferences').NearbyPreferences;
   nearbyNativeJournal?: import('../nearby/native-journal').NearbyNativeJournal;
+  nearbyReceiveStates?: import('../nearby/receive-state').NearbyReceiveState[];
   /** Encrypted nearby application receipts; never synchronized as item fields. */
   nearbyLocalReceipts?: import('../nearby/local-adoption').NearbyLocalReceipt[];
   /** Lossless nearby folders/root metadata and their encrypted adoption receipts. */
@@ -532,7 +558,7 @@ export interface VaultState {
   localItemOrigins?: import('./local-transfer').LocalItemOrigin[];
   localAttachmentReceipts?: import('./local-attachments').LocalAttachmentReceipt[];
   magic: "MONICA_EXTENSION_VAULT";
-  schemaVersion: 2;
+  schemaVersion: 2 | 3;
   createdAt: string;
   updatedAt: string;
   items: VaultItem[];
@@ -544,6 +570,7 @@ export interface VaultState {
   sourceRecords: ProviderSourceRecord[];
   settings: {
     autoLockMinutes: number;
+    passkeyPrfCreationEnabled?: boolean;
     defaultProviderId: string;
     protectionMode: "master-password" | "device-key";
     autofillBlockedHosts: string[];

@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { materialSelectTag, materialOptionTag } from "./lib/material-controls";
+import { containTab, tabStops } from "./lib/material-dialog";
 import { tr, locale } from './i18n';
+import { useDraftClose } from './manager/draft-close';
+import DiscardChangesDialog from './components/DiscardChangesDialog.vue';
+import PasskeyGuide from './components/PasskeyGuide.vue';
+const passkeyGuideOpen = ref(false);
 
 import "@m3e/web/theme";
 import "@m3e/web/button";
@@ -9,6 +14,9 @@ import "@m3e/web/icon";
 import "@m3e/web/icon-button";
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, defineAsyncComponent, watch, toRaw, type ComputedRef } from "vue";
 import KeePassSourceStatus from './components/KeePassSourceStatus.vue';
+import NativeRecoveryActions from './components/NativeRecoveryActions.vue';
+const UnifiedBackupDialog = defineAsyncComponent(() => import('./components/UnifiedBackupDialog.vue'));
+const unifiedBackupIntent = ref<'create' | 'restore'>();
 const ImportExportSettings = defineAsyncComponent(() => import('./components/ImportExportSettings.vue'));
 import KeePassProjectConflicts from './components/KeePassProjectConflicts.vue';
 import OneDriveKeePassDialog from './components/OneDriveKeePassDialog.vue';
@@ -26,14 +34,14 @@ import AutofillSitePolicyPage from "./components/AutofillSitePolicyPage.vue";
 import SettingsNavigation from "./components/SettingsNavigation.vue";
 import GroupedSettingsList from "./components/GroupedSettingsList.vue";
 import NearbySyncSettings from "./components/NearbySyncSettings.vue";
-import CliManagement from "./components/CliManagement.vue";
-import CliIntegrationSettings from "./components/CliIntegrationSettings.vue";
-import { useCliIntegrationPreference } from './cli/preferences';
 import InlineAutofillSettings from "./components/InlineAutofillSettings.vue";
 import AutomaticSyncSettings from "./components/AutomaticSyncSettings.vue";
+import PasskeyPrfSettings from "./components/PasskeyPrfSettings.vue";
 import AuthenticatedExportDialog from './components/AuthenticatedExportDialog.vue';
 import ClipboardSettings from './components/ClipboardSettings.vue';
 import AutoLockSettings from './components/AutoLockSettings.vue';
+import ProtectionModeCard from './components/ProtectionModeCard.vue';
+import WindowsHelloCard from './components/WindowsHelloCard.vue';
 import VaultStoragePanel from './components/VaultStoragePanel.vue';
 import RuntimeDiagnostics from './components/RuntimeDiagnostics.vue';
 import ExtensionUpdates from './components/ExtensionUpdates.vue';
@@ -65,6 +73,7 @@ import VaultItemDetail from "./components/VaultItemDetail.vue";
 import type { EditableVaultKind } from './components/VaultItemEditor.vue';
 const VaultItemEditor = defineAsyncComponent(() => import('./components/VaultItemEditor.vue'));
 import LoginEditorFields from "./components/LoginEditorFields.vue";
+import EditorHeaderTypeMenu, { type HeaderTypeOption } from "./components/EditorHeaderTypeMenu.vue";
 import PasswordProjectPendingRemovals from './components/PasswordProjectPendingRemovals.vue';
 import PasswordProjectPendingRestores from './components/PasswordProjectPendingRestores.vue';
 import PasswordProjectRestoreDialog from './components/PasswordProjectRestoreDialog.vue';
@@ -95,6 +104,7 @@ import { VAULT_SELECTION_LIMIT, vaultSelectionMembers, type VaultBatchRequest } 
 import { vItemSelection, type ItemSelectionBinding } from './lib/item-selection';
 import ItemSelectionCheck from './components/ItemSelectionCheck.vue';
 import ItemSelectionToolbar from './components/ItemSelectionToolbar.vue';
+import VaultItemContextMenu, { type VaultContextMenuAction } from './components/VaultItemContextMenu.vue';
 import ApiTokenEditor from "./components/ApiTokenEditor.vue";
 import { CREDENTIAL_CREATE_TYPES, type CredentialCreateType, type ApiTokenDraft } from './manager/editor-types';
 import type { LoginForm } from "./manager/login-form";
@@ -104,7 +114,10 @@ import { hotpUsageFromItem, findBoundTotpItem, parametersFromItem } from "./core
 import { otpSecondsRemaining } from "./core/totp";
 import { createCode128DataUrl } from "./core/barcode";
 import { buildWifiQrPayload, parseSshKeyMetadata, parseWifiMetadata, serializeSshKeyMetadata, serializeWifiMetadata } from "./core/special-login";
-import { activeScheme, paletteId, themeColor, useThemePreferences } from "./lib/theme";
+import { activeScheme, paletteId, themeColor, themeVariant } from "./lib/theme";
+import { useMaterialThemePreferences } from "./lib/material-theme";
+import M3eIconBadge from "./components/M3eIconBadge.vue";
+import { emptyStateTone, providerTone, settingsEntryTone, vaultItemTone } from "./lib/m3e-icon-tones";
 import { homeItemSummary, itemCarriesAuthenticator, itemIcon, itemKindLabel, itemMatchesManagerSection, itemSearchText, itemSection, type VaultManagerSection } from "./manager/item-metadata";
 import { homeSourceIds } from "./manager/home-catalog";
 import { managerFolders, matchesManagerFolder, readManagerScope, type ManagerScope } from './manager/folder-scope';
@@ -119,7 +132,7 @@ import type { KeePassRemoteManagerStatus, KeePassSessionSummary, Mdbx2ManagerSyn
 import { MIN_MASTER_PASSWORD_LENGTH } from "./security/master-password-policy";
 import type { EncryptedVaultBackup, VaultLifecycleStatus } from "./security/secure-vault-service";
 
-type Section = "vault" | VaultManagerSection | "steam" | "sends" | "archive" | "trash" | "generator" | "providers" | "cli" | "settings";
+type Section = "vault" | VaultManagerSection | "steam" | "sends" | "archive" | "trash" | "generator" | "providers" | "settings";
 type LoginType = NonNullable<LoginItem["loginType"]>;
 type KeePassSourceMode = "local-file" | "webdav";
 
@@ -170,13 +183,6 @@ const providerQueues = ref<Array<{ providerId: string; pending: number; failed: 
 const providerConflicts = ref<ProviderConflictSummary[]>([]);
 const lifecycle = ref<VaultLifecycleStatus>("locked");
 const activeSection = ref<Section>("vault");
-const { enabled: cliIntegrationEnabled, ready: cliIntegrationReady, saving: cliIntegrationSaving, error: cliIntegrationError, toggle: toggleCliIntegration } = useCliIntegrationPreference();
-watch(cliIntegrationEnabled, enabled => {
-  if (!enabled && activeSection.value === 'cli') {
-    settingsPage.value = 'home';
-    navigate('settings');
-  }
-});
 const query = ref("");
 type AndroidQuickFilter = "favorite" | "two-fa" | "notes" | "passkey" | "uncategorized" | "local-only" | "attachments";
 const activeQuickFilters = ref<AndroidQuickFilter[]>([]);
@@ -210,7 +216,9 @@ const createButtonLabel = computed(() => activeSection.value === "wallet" ? tr('
 const loading = ref(true);
 const authBusy = ref(false);
 const authError = ref("");
-type FirstRunAction = "start" | "create" | "mdbx" | "restore";
+const startupFailed = ref(false);
+type FirstRunAction = "start" | "create" | "mdbx" | "restore" | "wifi";
+const firstRunWifi = ref(new URL(location.href).searchParams.get("onboarding") === "wifi");
 const authAction = ref<FirstRunAction>("start");
 const firstRunImportBusy = ref(false);
 const runtimeReloadRequired = ref(false);
@@ -235,11 +243,14 @@ const vaultEditorItem = ref<VaultItem | undefined>();
 const vaultEditorKind = ref<EditableVaultKind>("card");
 const vaultEditorTemplate = ref<WalletTemplate>();
 const vaultDetailItem = ref<VaultItem | undefined>();
+const nativeReviewDraft = ref<VaultItem[]>([]);
+const nativeReviewDraftItem = ref<VaultItem>();
 const steamAccountId = ref<string>();
 const editingId = ref<string | null>(null);
 const editingCredentialSnapshot = shallowRef<LoginItem>();
 let editingCredentialFormSnapshot = "";
 const specialQrDataUrl = ref("");
+let specialQrRevision = 0;
 const specialQrError = ref("");
 const barcodeRenderMode = ref<"qr" | "code128">("qr");
 const formError = ref("");
@@ -337,7 +348,7 @@ const settingsEntries = computed(() => [
   {id: 'exclusions', group: 'filling', title: tr('自动填充排除项'), description: tr('自动填充 {0} 个 · 保存提示 {1} 个', {0: autofillSitePolicy.value.blockedHosts.length, 1: autofillSitePolicy.value.saveBlockedHosts.length}), icon: 'domain_disabled'},
   {id: 'protection', group: 'vault', title: tr('解锁与保护'), description: (windowsHelloProtectionMode.value === 'device-key' ? tr('设备密钥') : tr('主密码')) + ' · Windows Hello ' + (windowsHelloStatus.value?.vaultEnrolled ? tr('已注册') : tr('未注册')), icon: 'key_vertical'},
   {id: 'transfer', group: 'vault', title: tr('导入与导出'), description: tr('Android 备份、KeePass、JSON、CSV 与验证器'), icon: 'swap_vert'},
-  {id: 'backup', group: 'vault', title: tr('加密备份与恢复'), description: tr('完整备份插件，包括附件文件与连接配置。'), icon: 'encrypted'},
+  {id: 'backup', group: 'vault', title: tr('加密备份与恢复'), description: tr('备份全部数据，并核对各密码库的包含范围。'), icon: 'encrypted'},
   {id: 'diagnostics', group: 'general', title: tr('运行诊断'), description: tr('检查构建与组件状态，下载脱敏报告'), icon: 'info'},
   {id: 'updates', group: 'general', title: tr('检查更新'), description: `${tr('当前版本 {0}', {0: runtimeInfo.version})} · ${RELEASE_CODENAME}`, icon: 'download'}
 ]);
@@ -350,8 +361,60 @@ watch(settingsPage, (_page, previous) => {
 
 const PROTECTION_MODE_STORAGE_KEY = "monica.ui.protectionMode.v1";
 const form = reactive<LoginForm>(emptyLoginForm());
+const loginClose = useDraftClose(() => ({ ...form, iconBusy: undefined }), () => editorOpen.value, () => credentialSaving.value, () => { editorOpen.value = false; });
+function requestLoginClose(event?: Event) {
+  // A staged removal is already durable. Closing leaves its recovery workflow
+  // intact; it must not be described as discarding an unsaved draft.
+  if (removalRequest.value && !credentialSaving.value) {
+    if (!event) editorOpen.value = false;
+    return;
+  }
+  if (event) loginClose.closing(event);
+  else loginClose.request();
+}
 const loginCustomFieldEditor = createSecureCustomFieldEditor({ normalizeTypes: false });
 const loginEditorTypeLabel = computed(() => createItemGroups().flatMap(group => group.items).find(item => item.kind === (form.loginType === "SSO" ? "PASSWORD" : form.loginType))?.label || tr('密码'));
+const loginEditorIcon = computed(() => {
+  switch (form.loginType) {
+    case "SSO": return "login-sso";
+    case "WIFI": return "wifi-signal";
+    case "SSH_KEY": return "ssh-terminal";
+    case "GPG_KEY": return "gpg-seal";
+    case "API_KEY": return "api-key";
+    case "BARCODE": return "qr-matrix";
+    default: return "login-password";
+  }
+});
+const loginHeaderTypeOptions = computed<HeaderTypeOption[]>(() => {
+  if (!editingId.value) {
+    return [
+      { value: "PASSWORD", label: tr("密码登录"), icon: "login-password" },
+      { value: "SSO", label: tr("第三方登录"), icon: "login-sso" },
+      { value: "API_KEY", label: "API Key", icon: "api-key" },
+      { value: "api-token", label: tr("API 令牌"), icon: "api-token" },
+      { value: "WIFI", label: "Wi-Fi", icon: "wifi-signal" },
+      { value: "SSH_KEY", label: tr("SSH 密钥"), icon: "ssh-terminal" },
+      { value: "GPG_KEY", label: tr("GPG 密钥"), icon: "gpg-seal" },
+      { value: "BARCODE", label: tr("条码"), icon: "qr-matrix" },
+    ];
+  }
+  if (form.loginType === "PASSWORD" || form.loginType === "SSO") {
+    return [
+      { value: "PASSWORD", label: tr("密码登录"), icon: "login-password" },
+      { value: "SSO", label: tr("第三方登录"), icon: "login-sso" },
+    ];
+  }
+  return [{ value: form.loginType, label: loginEditorTypeLabel.value, icon: loginEditorIcon.value }];
+});
+function selectLoginHeaderType(value: string) {
+  if (credentialSaving.value) return;
+  if (value === "api-token") {
+    void switchCredentialCreate("api-token");
+    return;
+  }
+  form.loginType = value as LoginForm["loginType"];
+  clearSpecialQr();
+}
 const webDavForm = reactive({ name: "Monica Android WebDAV", baseUrl: "", username: "", password: "", backupPassword: "", passwordConfigured: false, backupPasswordConfigured: false, isDefaultSaveTarget: false });
 const bitwardenForm = reactive({ name: "Bitwarden", vaultUrl: "https://vault.bitwarden.com", email: "", masterPassword: "", twoFactorCode: "", twoFactorProvider: 0, rememberTwoFactor: false, newDeviceOtp: "", ssoOrganizationIdentifier: "", isDefaultSaveTarget: false });
 const bitwardenCustomServerUrl = ref("");
@@ -388,7 +451,7 @@ const keePassForm = reactive<KeePassFormState>({
   isDefaultSaveTarget: false
 });
 
-useThemePreferences();
+useMaterialThemePreferences();
 
 const credentials = vaultDerived(() => vaultItems.value.filter(isLoginItem));
 const allCredentialGroups = computed(() => groupedPasswords(credentials.value));
@@ -449,7 +512,6 @@ const keePassProviders = vaultDerived(() => providers.value.filter((provider) =>
 const editingKeePassProvider = vaultDerived(() => providers.value.find((provider) => provider.id === editingKeePassId.value && provider.kind === "keepass"));
 const mdbx2Providers = vaultDerived(() => providers.value.filter((provider) => provider.kind === "mdbx2"));
 const editingMdbx2Provider = vaultDerived(() => providers.value.find((provider) => provider.id === editingMdbx2Id.value && provider.kind === "mdbx2"));
-const externalProviders = vaultDerived(() => providers.value.filter((provider) => provider.kind !== "local"));
 const attachmentProviderById = vaultDerived(() => new Map(providers.value
   .filter((provider) => provider.kind === 'local' || provider.kind === "keepass" || provider.kind === "mdbx2" || provider.kind === "bitwarden" || provider.kind === "monica-webdav")
   .map((provider) => [provider.id, provider])));
@@ -468,7 +530,7 @@ const sshBitwardenFormatHint = computed(() => {
     ? tr('Monica Android 兼容格式（Type 1 + 加密字段）：适用于官方 Bitwarden 与 Vaultwarden。')
     : tr('保存到 Bitwarden 时将使用 Monica Android 兼容格式（Type 1 + 加密字段）。');
 });
-const restoreCurrentPasswordHint = computed(() => protectionMode.value === "master-password" ? tr('替换主密码库时必须验证当前主密码。') : tr('设备密钥模式可留空；后台仍会重新派生密钥并拒绝无效输入。'));
+const restoreCurrentPasswordHint = computed(() => protectionMode.value === "master-password" ? undefined : tr('设备密钥模式可留空解锁。'));
 const keePassProtectionPreview = computed(() => {
   if (keePassKeyFile.value && keePassForm.password) return tr('密码 + 密钥文件');
   if (keePassKeyFile.value) return tr('仅密钥文件');
@@ -526,9 +588,22 @@ onMounted(() => {
     if (error instanceof ExtensionRuntimeError && error.code === "VAULT_LOCKED") clearVaultView();
   });
 });
+function finishWifiImport(files = false) {
+  firstRunWifi.value = false;
+  const url = new URL(location.href);
+  url.searchParams.delete("onboarding");
+  history.replaceState(null, "", url);
+  navigate(files ? "settings" : "vault");
+  if (files) settingsPage.value = "transfer";
+}
+
 watch(lifecycle, (status) => {
+  if (status === 'unlocked' && firstRunWifi.value) {
+    activeSection.value = 'settings';
+    settingsPage.value = 'wifi-sync';
+  }
   if (status !== 'unlocked') clearItemSelection();
-  if (status !== "unlocked") { mobileNavOpen.value = false; websiteIconCache.clear(); managerPasskeyInspector.clear(); }
+  if (status !== "unlocked") { closeNativeDraft(); mobileNavOpen.value = false; websiteIconCache.clear(); managerPasskeyInspector.clear(); }
 });
 onMounted(() => {
   navigationMedia.addEventListener("change", updateNavigationLayout);
@@ -586,18 +661,11 @@ function handleNavigationKeydown(event: KeyboardEvent) {
     return;
   }
   if (event.key !== "Tab") return;
-  const controls = focusableDialogElements(document.querySelector("#primary-navigation"));
-  const index = controls.indexOf(document.activeElement as HTMLElement);
-  if (event.shiftKey && index <= 0) {
-    event.preventDefault();
-    controls[controls.length - 1]?.focus();
-  } else if (!event.shiftKey && (index < 0 || index === controls.length - 1)) {
-    event.preventDefault();
-    controls[0]?.focus();
-  }
+  const navigation = document.querySelector<HTMLElement>("#primary-navigation");
+  if (navigation) containTab(event, navigation);
 }
 
-const hasOpenDialog = computed(() => Boolean(pendingSelectionTrash.value) || Boolean(restoringProject.value) || createDialogOpen.value || apiTokenEditorOpen.value || filterDialogOpen.value || editorOpen.value || vaultEditorOpen.value || Boolean(vaultDetailItem.value) || Boolean(selectedSteamItem.value) || mdbx2DialogOpen.value || mdbx2BatchTransferDialogOpen.value || webDavDialogOpen.value || bitwardenDialogOpen.value || keePassDialogOpen.value || oneDriveDialogOpen.value || Boolean(bitwardenFoldersProvider.value) || Boolean(bitwardenCollectionsProvider.value) || Boolean(keePassGroupsProvider.value) || Boolean(keePassHistoryItem.value) || exportBackupDialogOpen.value || attachmentDialogOpen.value || Boolean(confirmationDialog.value));
+const hasOpenDialog = computed(() => passkeyGuideOpen.value || Boolean(unifiedBackupIntent.value) || Boolean(pendingSelectionTrash.value) || Boolean(restoringProject.value) || createDialogOpen.value || apiTokenEditorOpen.value || filterDialogOpen.value || editorOpen.value || vaultEditorOpen.value || Boolean(vaultDetailItem.value) || Boolean(nativeReviewDraftItem.value) || Boolean(selectedSteamItem.value) || mdbx2DialogOpen.value || mdbx2BatchTransferDialogOpen.value || webDavDialogOpen.value || bitwardenDialogOpen.value || keePassDialogOpen.value || oneDriveDialogOpen.value || Boolean(bitwardenFoldersProvider.value) || Boolean(bitwardenCollectionsProvider.value) || Boolean(keePassGroupsProvider.value) || Boolean(keePassHistoryItem.value) || exportBackupDialogOpen.value || attachmentDialogOpen.value || Boolean(confirmationDialog.value));
 let dialogTrigger: HTMLElement | null = null;
 let pendingPasswordDetailFocusId: string | undefined;
 
@@ -607,7 +675,7 @@ watch(hasOpenDialog, async (open, wasOpen) => {
     document.addEventListener("keydown", handleDialogKeydown, true);
     await nextTick();
     const dialog = activeDialog();
-    const target = dialog?.querySelector<HTMLElement>("[autofocus]") || focusableDialogElements(dialog)[0];
+    const target = dialog?.querySelector<HTMLElement>("[autofocus]") || (dialog && tabStops(dialog)[0]);
     target?.focus();
   } else if (!open && wasOpen) {
     document.removeEventListener("keydown", handleDialogKeydown, true);
@@ -633,23 +701,17 @@ async function focusActiveDialog() {
       .find(element => element.dataset.passwordMemberId === passwordId);
     if (action) {
       await action.updateComplete;
-      if (activeDialog() === dialog && vaultDetailItem.value?.id === passwordId) { action.button?.focus(); return; }
+      if (activeDialog() === dialog && vaultDetailItem.value?.id === passwordId) { action.focus(); return; }
     }
   }
   if (dialog && !dialog.contains(document.activeElement)) {
-    (dialog.querySelector<HTMLElement>('[autofocus]') || focusableDialogElements(dialog)[0])?.focus();
+    (dialog.querySelector<HTMLElement>('[autofocus]') || tabStops(dialog)[0])?.focus();
   }
 }
 
 function activeDialog(): HTMLElement | null {
   const dialogs = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"], m3e-dialog[open]')).filter(dialog => !dialog.closest('.dialog-leave-active'));
   return dialogs[dialogs.length - 1] || null;
-}
-
-function focusableDialogElements(dialog: HTMLElement | null): HTMLElement[] {
-  if (!dialog) return [];
-  const selector = 'summary,a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"]),m3e-button:not([disabled]),m3e-icon-button:not([disabled])';
-  return Array.from(dialog.querySelectorAll<HTMLElement>(selector)).filter((element) => element.getClientRects().length > 0 && element.getAttribute("aria-hidden") !== "true");
 }
 
 function handleDialogKeydown(event: KeyboardEvent) {
@@ -666,7 +728,8 @@ function handleDialogKeydown(event: KeyboardEvent) {
       event.stopImmediatePropagation();
       dialog.querySelector<HTMLElement>("[data-dialog-close]")?.click(); return;
     }
-    if (restoringProject.value) dialog.querySelector<HTMLElement>('[data-dialog-close]')?.click();
+    if (unifiedBackupIntent.value) unifiedBackupIntent.value = undefined;
+    else if (restoringProject.value) dialog.querySelector<HTMLElement>('[data-dialog-close]')?.click();
     else if (filterDialogOpen.value) filterDialogOpen.value = false;
     else if (confirmationDialog.value) dialog.querySelector<HTMLElement>("[data-dialog-close]")?.click();
     else if (keePassHistoryItem.value) dialog.querySelector<HTMLElement>("[data-dialog-close]")?.click();
@@ -681,46 +744,43 @@ function handleDialogKeydown(event: KeyboardEvent) {
     else if (oneDriveDialogOpen.value) dialog.querySelector<HTMLElement>('[data-dialog-close]')?.click();
     else if (bitwardenDialogOpen.value) closeBitwardenDialog();
     else if (webDavDialogOpen.value) closeWebDavDialog();
+    else if (nativeReviewDraftItem.value) closeNativeDraft();
     else if (vaultDetailItem.value) vaultDetailItem.value = undefined;
     else if (createDialogOpen.value) createDialogOpen.value = false;
     else if (apiTokenEditorOpen.value) dialog.querySelector<HTMLElement>('[data-dialog-close]')?.click();
     else if (vaultEditorOpen.value) dialog.querySelector<HTMLElement>('[data-dialog-close]')?.click();
     else if (!credentialSaving.value) {
       if (removalReview.value && !removalRequest.value) void setRemovalReview(false);
-      else editorOpen.value = false;
+      else requestLoginClose();
     }
     return;
   }
-  if (event.key !== "Tab") return;
-  const focusable = focusableDialogElements(dialog);
-  if (!focusable.length) return void event.preventDefault();
-  const active = document.activeElement as HTMLElement | null;
-  const index = active ? focusable.indexOf(active) : -1;
-  if (event.shiftKey && index <= 0) {
-    event.preventDefault();
-    focusable[focusable.length - 1]?.focus();
-  } else if (!event.shiftKey && (index < 0 || index === focusable.length - 1)) {
-    event.preventDefault();
-    focusable[0].focus();
-  }
+  containTab(event, dialog);
 }
 
 async function initialize() {
   const revision = vaultViewRevision;
   runtimeReloadRequired.value = false;
   authError.value = "";
+  startupFailed.value = false;
   readPersistedProtectionMode();
   loading.value = true;
   try {
     const status = await vaultClient.status();
     if (revision !== vaultViewRevision) return;
-    lifecycle.value = status;
     void vaultClient.recoverMdbx2Imports().catch(() => undefined);
     // Native capability discovery must not block access to the encrypted vault.
     // Its own controls remain busy until the native host responds.
     void refreshWindowsHelloStatus();
-    if (lifecycle.value === "unlocked") await Promise.all([refreshItems(), refreshProviders(), refreshAutofillSitePolicy()]);
+    if (status === "unlocked") await Promise.all([refreshItems(), refreshProviders(), refreshAutofillSitePolicy()]);
+    if (revision !== vaultViewRevision) return;
+    // A session alone does not prove that its vault contents were read. Never
+    // expose the empty initial arrays as a successfully loaded password vault.
+    lifecycle.value = status;
   } catch (error) {
+    if (revision !== vaultViewRevision) return;
+    clearVaultView();
+    startupFailed.value = true;
     handleAuthError(error);
   } finally {
     loading.value = false;
@@ -758,7 +818,7 @@ async function chooseFirstRunAction(action: FirstRunAction) {
 
 function submitAuthForm() {
   if (lifecycle.value === "uninitialized") {
-    if (authAction.value === "create") return setupVault();
+    if (authAction.value === "create" || authAction.value === "wifi") return setupVault();
     return;
   }
   return unlockVault();
@@ -766,7 +826,7 @@ function submitAuthForm() {
 
 async function setupVault() {
   authError.value = "";
-  if (authAction.value !== "create") return;
+  if (authAction.value !== "create" && authAction.value !== "wifi") return;
   if (auth.masterPassword && auth.masterPassword.length < MIN_MASTER_PASSWORD_LENGTH) {
     authError.value = tr('主密码至少需要 {0} 个字符。', { 0: MIN_MASTER_PASSWORD_LENGTH });
     return;
@@ -774,6 +834,12 @@ async function setupVault() {
   if (auth.masterPassword !== auth.confirmation) {
     authError.value = tr('两次输入的主密码不一致。');
     return;
+  }
+  if (authAction.value === "wifi") {
+    const url = new URL(location.href);
+    url.searchParams.set("onboarding", "wifi");
+    history.replaceState(null, "", url);
+    firstRunWifi.value = true;
   }
   await authenticate(() => vaultClient.setup(auth.masterPassword));
 }
@@ -834,6 +900,7 @@ function clearVaultView() {
   mdbxExportAbort?.abort();
   editingCredentialFormSnapshot = "";
   vaultViewRevision++;
+  unifiedBackupIntent.value = undefined;
   vaultItems.value = [];
   archivedItems.value = [];
   deletedItems.value = [];
@@ -875,6 +942,7 @@ function clearVaultView() {
   webDavDialogOpen.value = false;
   bitwardenDialogOpen.value = false;
   confirmationDialog.value = null;
+  passkeyGuideOpen.value = false;
   confirmationBusy.value = false;
   confirmationError.value = "";
   closeBitwardenFolders();
@@ -1098,7 +1166,6 @@ function webDavEndpointLabel(provider: ProviderAccount): string {
 }
 
 function navigate(section: Section) {
-  if (section === 'cli' && !cliIntegrationEnabled.value) return;
   settingsPage.value = 'home';
   if (section !== activeSection.value) kindFilter.value = undefined;
   if (section !== activeSection.value) {
@@ -1121,12 +1188,17 @@ function clearManagerFilters() {
 }
 
 function sectionTitle(section: Section): string {
-  return ({ vault: tr('全部项目'), 'api-tokens': tr('API 密钥'), passwords: tr('登录项'), wallet: tr('钱包与身份'), notes: tr('安全笔记'), totp: tr('动态验证码'), steam: "Steam", passkeys: "Passkey", sends: tr('安全发送'), archive: tr('归档'), trash: tr('回收站'), generator: tr('生成器'), providers: tr('密码源'), cli: tr('CLI 内容管理'), settings: tr('设置与备份') } as const)[section];
+  return ({ vault: tr('全部项目'), 'api-tokens': tr('API 密钥'), passwords: tr('登录项'), wallet: tr('钱包与身份'), notes: tr('安全笔记'), totp: tr('动态验证码'), steam: "Steam", passkeys: "Passkey", sends: tr('安全发送'), archive: tr('归档'), trash: tr('回收站'), generator: tr('生成器'), providers: tr('密码源'), settings: tr('设置与备份') } as const)[section];
 }
 
-function sectionDescription(section: Section): string {
-  return ({ vault: tr('浏览当前范围内的全部项目。'), 'api-tokens': tr('管理服务商密钥、访问令牌与补充信息。'), passwords: tr('登录密码只在解锁后显示和编辑。'), wallet: tr('管理证件、账单地址、银行卡与支付账号。'), notes: tr('只管理加密安全笔记，不混入验证码。'), totp: tr('管理 TOTP、HOTP、Yandex、mOTP 和 Steam Guard 验证器。'), steam: tr('管理 Steam 登录批准、交易确认、库存、市场与授权设备。'), passkeys: tr('查看 Passkey 来源与使用状态；私钥始终保持隐藏。'), sends: tr('创建和管理 Bitwarden 文本与文件 Send；内容只在选择后由后台解密。'), archive: tr('归档项目从普通分类、自动填充和 Passkey 候选中隐藏，取消归档后恢复使用。'), trash: tr('远端回收站项目保存在加密墓碑中，可恢复且不会被静默永久删除。'), generator: tr('使用浏览器加密随机源生成密码、PIN 与密码短语。'), providers: tr('连接 MDBX2、Monica Android WebDAV、KeePass、Bitwarden 或使用本地库。'), cli: tr('管理本机 CLI 数据库、目录、密码与 AI 授权'), settings: tr('管理外观、导入导出与安全边界。') } as const)[section];
-}
+const sectionLead = computed(() => {
+  switch (activeSection.value) {
+    case "passkeys": return tr('查看 Passkey 来源与使用状态；私钥始终保持隐藏。');
+    case "archive": return tr('归档项目从普通分类、自动填充和 Passkey 候选中隐藏，取消归档后恢复使用。');
+    case "trash": return tr('已删除的项目可在此恢复，不会自动永久删除。');
+    default: return "";
+  }
+});
 
 function filterManagerItems(items: VaultItem[]): VaultItem[] {
   return items.filter(matchesManagerFilters);
@@ -1147,6 +1219,9 @@ function hasAndroidFilter(filter: AndroidQuickFilter): boolean {
 }
 
 const hasActiveManagerFilter = computed(() => databaseSourceFilter.value !== "all" || folderFilter.value !== "all" || activeQuickFilters.value.length > 0 || Boolean(kindFilter.value));
+const searchableSection = computed(() => filterableSection.value || activeSection.value === "sends");
+const externalProviderCount = computed(() => providers.value.filter((provider) => provider.kind !== "local" && provider.enabled).length);
+const providerAttentionCount = computed(() => providerConflicts.value.length + providers.value.filter((provider) => provider.enabled && Boolean(provider.lastError)).length);
 const managerQuickFilterOptions = computed((): Array<{ key: AndroidQuickFilter; label: string; icon: string }> => [
   { key: 'favorite', label: tr('收藏'), icon: 'star' },
   { key: 'two-fa', label: tr('验证码'), icon: 'security' },
@@ -1156,12 +1231,27 @@ const managerQuickFilterOptions = computed((): Array<{ key: AndroidQuickFilter; 
   { key: 'local-only', label: tr('仅本地'), icon: 'key' },
   { key: 'attachments', label: tr('附件'), icon: 'attach_file' }
 ]);
-const managerFilterSummary = computed(() => [
-  databaseSourceFilter.value === 'all' ? '' : sourceNames.value[databaseSourceFilter.value],
-  kindFilter.value ? itemKindLabel(kindFilter.value) : '',
-  folderFilter.value === 'all' ? '' : folderFilter.value === 'uncategorized' ? tr('未分类') : databaseFolders.value.find(folder => folder.key === folderFilter.value)?.label,
-  ...managerQuickFilterOptions.value.filter(option => hasAndroidFilter(option.key)).map(option => option.label)
-].filter(Boolean).join(' · '));
+const activeFilterChips = computed(() => {
+  const chips: Array<{ id: string; label: string; icon: string; clear: () => void }> = [];
+  if (databaseSourceFilter.value !== "all") {
+    const label = sourceNames.value[databaseSourceFilter.value];
+    if (label) chips.push({ id: `db:${databaseSourceFilter.value}`, label, icon: "database", clear: () => { databaseSourceFilter.value = "all"; } });
+  }
+  if (kindFilter.value) {
+    chips.push({ id: `kind:${kindFilter.value}`, label: itemKindLabel(kindFilter.value), icon: itemIcon(kindFilter.value), clear: () => { kindFilter.value = undefined; } });
+  }
+  if (folderFilter.value !== "all") {
+    const label = folderFilter.value === "uncategorized" ? tr("未分类") : databaseFolders.value.find((folder) => folder.key === folderFilter.value)?.label;
+    if (label) chips.push({ id: `folder:${folderFilter.value}`, label, icon: "folder", clear: () => { folderFilter.value = "all"; } });
+  }
+  for (const option of managerQuickFilterOptions.value) {
+    if (hasAndroidFilter(option.key)) {
+      chips.push({ id: `quick:${option.key}`, label: option.label, icon: option.icon, clear: () => toggleAndroidQuickFilter(option.key) });
+    }
+  }
+  return chips;
+});
+const managerFilterSummary = computed(() => activeFilterChips.value.map((chip) => chip.label).join(' · '));
 
 function matchesManagerFilters(item: VaultItem): boolean {
   if (kindFilter.value && item.kind !== kindFilter.value) return false;
@@ -1273,11 +1363,11 @@ function vaultItemStatus(item: VaultItem): string {
 async function removeVaultItem(item: VaultItem) {
   if (item.kind === "login") return removeCredential(item);
   if (item.kind === "opaque" && !isLocalOnlyVaultItem(item, providers.value)) { showNotice(item.readOnlyReason); return; }
-  if (!window.confirm(tr('确定删除“{0}”吗？{1}', { 0: item.title, 1: item.providerRefs.length ? tr('此操作会进入同步删除队列。') : "" }))) return;
+  if (!window.confirm(tr('将“{0}”移到回收站？可在回收站恢复。{1}', { 0: item.title, 1: isLocalOnlyVaultItem(item, providers.value) ? '' : tr('删除也会同步到关联的密码源。') }))) return;
   try {
     await vaultClient.deleteItem(item.id);
     await refreshItems();
-    showNotice(tr('{0}已删除。', { 0: itemKindLabel(item.kind) }));
+    showNotice(tr('已移到回收站，可在回收站恢复。'));
   } catch (error) {
     showNotice(errorMessage(error));
   }
@@ -1526,14 +1616,191 @@ function exitItemSelection() {
   void nextTick(() => document.querySelector<HTMLElement>('[data-enter-selection]')?.focus());
 }
 
+const contextMenu = ref<{
+  item: VaultItem;
+  x: number;
+  y: number;
+  section: Section;
+  trigger?: HTMLElement | null;
+} | null>(null);
+
+function closeItemContextMenu(restoreFocus = false) {
+  const trigger = contextMenu.value?.trigger;
+  contextMenu.value = null;
+  if (restoreFocus && trigger?.isConnected) {
+    trigger.focus({ preventScroll: true });
+  }
+}
+
+function openItemContextMenu(item: VaultItem, x: number, y: number, trigger?: HTMLElement | null) {
+  if (lifecycle.value !== 'unlocked' || selectingItems.value || hasOpenDialog.value) return;
+  // Tiles can be projections (for example Steam); actions need the canonical row.
+  const source = [...vaultItems.value, ...archivedItems.value, ...deletedItems.value].find(source => source.id === item.id);
+  if (!source) return;
+  contextMenu.value = { item: source, x, y, section: activeSection.value, trigger: trigger ?? null };
+}
+
+function openItemMoreMenu(event: MouseEvent, item: VaultItem) {
+  const target = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+  if (contextMenu.value?.item.id === item.id) {
+    closeItemContextMenu(false);
+    return;
+  }
+  const rect = target?.getBoundingClientRect();
+  openItemContextMenu(item, rect ? rect.right : event.clientX, rect ? rect.bottom + 4 : event.clientY, target);
+}
+
+function handleItemRowKeydown(event: KeyboardEvent, item: VaultItem) {
+  if (selectingItems.value) return;
+  if ((event.shiftKey && event.key === 'F10') || event.key === 'ContextMenu') {
+    event.preventDefault();
+    event.stopPropagation();
+    const row = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+    const focusTarget = (document.activeElement instanceof HTMLElement ? document.activeElement : null) ?? row;
+    const rect = row?.getBoundingClientRect();
+    openItemContextMenu(item, rect ? rect.right - 24 : 24, rect ? rect.top + rect.height / 2 : 24, focusTarget);
+  }
+}
+
+async function copyContextLoginSecret(item: LoginItem, field: "username" | "password") {
+  if (lifecycle.value !== "unlocked") return;
+  const revision = vaultViewRevision;
+  try {
+    const { value } = await vaultClient.loginSecret(item.id, field);
+    if (revision !== vaultViewRevision || lifecycle.value !== "unlocked") return;
+    if (!value) {
+      showNotice(field === "password" ? tr('此登录项没有保存密码。') : tr('此登录项没有用户名。'));
+      return;
+    }
+    await writeSecretClipboard(value);
+    showNotice(tr('已复制{0}（{1}），剪贴板请妥善保管。', { 0: field === "password" ? tr('密码') : tr('用户名'), 1: item.title }));
+  } catch (cause) {
+    if (revision !== vaultViewRevision) return;
+    showNotice(cause instanceof Error ? cause.message : tr('复制失败。'));
+  }
+}
+
+const contextMenuSubtitle = computed(() => {
+  const state = contextMenu.value;
+  if (!state) return "";
+  const { item } = state;
+  const dateText = new Date(item.deletedAt || item.archivedAt || item.updatedAt).toLocaleDateString(locale.value);
+  return `${itemKindLabel(item.kind)} · ${providerName(item)} · ${dateText}`;
+});
+
+const contextMenuActions = computed<VaultContextMenuAction[]>(() => {
+  const state = contextMenu.value;
+  if (!state) return [];
+  const { item, section } = state;
+  const actions: VaultContextMenuAction[] = [
+    { id: "details", label: tr('查看详情'), icon: "visibility", run: () => openVaultDetail(item) }
+  ];
+  const hasCopy = item.kind === "login" && section !== "trash";
+  if (hasCopy) {
+    if (item.username?.trim()) {
+      actions.push({ id: "copy-username", label: tr('复制用户名'), icon: "person", run: () => void copyContextLoginSecret(item, "username") });
+    }
+    if (item.password) {
+      actions.push({ id: "copy-password", label: tr('复制密码'), icon: "password", run: () => void copyContextLoginSecret(item, "password") });
+    }
+  }
+  if (section === "archive") {
+    if (item.kind === "login" || isEditableVaultItem(item)) {
+      actions.push({ id: "edit", label: tr('编辑'), icon: "edit", separatorBefore: hasCopy, run: () => (item.kind === "login" ? openEdit(item) : openVaultEdit(item)) });
+    }
+    actions.push({ id: "unarchive", label: tr('取消归档'), icon: "unarchive", disabled: unarchivingItemIds.value.includes(item.id), run: () => void unarchiveItem(item) });
+    if (item.kind !== "opaque" || isLocalOnlyVaultItem(item, providers.value)) {
+      actions.push({ id: "delete", label: tr('删除'), icon: "delete", danger: true, separatorBefore: true, run: () => void removeVaultItem(item) });
+    }
+    return actions;
+  }
+  if (section === "trash") {
+    if (item.kind !== "opaque" || isLocalOnlyVaultItem(item, providers.value)) {
+      actions.push({ id: "restore", label: tr('恢复'), icon: "restore", separatorBefore: true, run: () => void restoreDeletedItem(item) });
+    }
+    return actions;
+  }
+  let addedManagement = false;
+  if (item.kind === "login" || isEditableVaultItem(item)) {
+    actions.push({
+      id: "edit",
+      label: item.kind === "login" ? tr('编辑登录项') : tr('编辑{0}', { 0: itemKindLabel(item.kind) }),
+      icon: "edit",
+      separatorBefore: hasCopy,
+      run: () => (item.kind === "login" ? openEdit(item) : openVaultEdit(item))
+    });
+    addedManagement = true;
+  }
+  if (attachmentProvidersFor(item).length) {
+    actions.push({
+      id: "attachments",
+      label: tr('管理附件'),
+      icon: "attach_file",
+      separatorBefore: !addedManagement && hasCopy,
+      run: () => openAttachmentDialog(item)
+    });
+    addedManagement = true;
+  }
+  if (keePassHistoryProvidersFor(item).length) {
+    actions.push({
+      id: "history",
+      label: tr('KeePass 历史'),
+      icon: "history",
+      separatorBefore: !addedManagement && hasCopy,
+      run: () => openKeePassHistory(item)
+    });
+  }
+  if (selectionAvailable.value && item.kind !== "opaque" && !selectionBusy.value) {
+    actions.push({
+      id: "select",
+      label: tr('多选此项'),
+      icon: "checklist",
+      separatorBefore: true,
+      run: () => itemSelection(item).enter()
+    });
+  }
+  if (item.kind !== "opaque" || isLocalOnlyVaultItem(item, providers.value)) {
+    actions.push({
+      id: "delete",
+      label: item.kind === "login" ? tr('删除登录项') : tr('删除{0}', { 0: itemKindLabel(item.kind) }),
+      icon: "delete",
+      danger: true,
+      separatorBefore: true,
+      run: () => void removeVaultItem(item)
+    });
+  }
+  return actions;
+});
+
+watch([activeSection, selectingItems, lifecycle, hasOpenDialog, mobileNavOpen], () => {
+  if (contextMenu.value) closeItemContextMenu(false);
+});
+watch([vaultItems, archivedItems, deletedItems], () => {
+  const state = contextMenu.value;
+  if (!state) return;
+  const items = state.section === 'archive' ? archivedItems.value : state.section === 'trash' ? deletedItems.value : vaultItems.value;
+  const current = items.find(item => item.id === state.item.id);
+  // An unchanged refresh must not dismiss a menu opened just after unlock.
+  if (!current || current.updatedAt !== state.item.updatedAt) closeItemContextMenu(false);
+});
+
 function itemSelection(item: VaultItem): ItemSelectionBinding {
   const disabled = !selectionAvailable.value || lifecycle.value !== 'unlocked' || item.kind === 'opaque' || selectionBusy.value || hasOpenDialog.value;
-  return { active: selectingItems.value, disabled,
+  return {
+    active: selectingItems.value,
+    disabled,
     enter: () => {
       if (disabled) return;
+      closeItemContextMenu(false);
       selectingItems.value = true;
       if (!selectedItemIds.value.has(item.id)) toggleItemSelection(item.id);
-    }, toggle: () => { if (!disabled) toggleItemSelection(item.id); }
+    },
+    toggle: () => { if (!disabled) toggleItemSelection(item.id); },
+    onContextMenu: (event: MouseEvent) => {
+      if (lifecycle.value !== 'unlocked' || hasOpenDialog.value || selectingItems.value) return;
+      const row = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+      openItemContextMenu(item, event.clientX, event.clientY, row?.querySelector<HTMLElement>('.item-card-more, .vault-tile-menu-trigger') ?? row);
+    }
   };
 }
 
@@ -1604,6 +1871,24 @@ function editFromDetail(item: VaultItem) {
   else openVaultEdit(item);
 }
 
+async function inspectNativeDraft(conflict: ProviderConflictSummary) {
+  const attempt = ++nativeDraftAttempt;
+  try {
+    const items = await vaultClient.inspectNativeDraft(conflict.id);
+    if (attempt !== nativeDraftAttempt || lifecycle.value !== 'unlocked') return;
+    nativeReviewDraft.value = items;
+    nativeReviewDraftItem.value = items[0];
+  } catch (error) { if (attempt === nativeDraftAttempt) showNotice(error instanceof Error ? error.message : String(error)); }
+}
+
+let nativeDraftAttempt = 0;
+function closeNativeDraft() {
+  nativeDraftAttempt++;
+  nativeReviewDraft.value = [];
+  nativeReviewDraftItem.value = undefined;
+}
+async function refuseDraftOtp() { throw new Error(tr('草稿中的验证码不可使用，请打开当前已保存项目。')); }
+
 async function saveVaultItem(item: VaultItem) {
   const original = item.kind === "api-token" ? apiTokenEditorItem.value : vaultEditorItem.value;
   if ('cardFace' in item && item.cardFace?.imageAttachmentName && item.cardFace.imageAttachmentName !== (original && 'cardFace' in original ? original.cardFace?.imageAttachmentName : undefined)) {
@@ -1670,7 +1955,13 @@ async function submitCredential() {
   if (credentialSaving.value) return;
   if (removalRequest.value) return runCredentialRemoval();
   if (form.iconBusy) return void (formError.value = tr('正在处理图片…'));
-  if (!form.name.trim()) return void (formError.value = tr('请输入登录项名称。'));
+  if (!form.name.trim()) {
+    formError.value = tr('请输入登录项名称。');
+    await nextTick();
+    const input = document.querySelector<HTMLInputElement>('[data-login-name]');
+    input?.focus(); input?.scrollIntoView({ block: 'center' });
+    return;
+  }
   if (removalSelection.value.length && !removalReview.value) return setRemovalReview(true);
   if (form.loginType === "WIFI" && !validJsonObject(form.wifiMetadataRaw)) return void (formError.value = tr('Wi-Fi Android 元数据必须是有效的 JSON 对象。'));
   if (form.loginType === "SSH_KEY" && !validJsonObject(form.sshKeyDataRaw)) return void (formError.value = tr('SSH Android 元数据必须是有效的 JSON 对象。'));
@@ -1745,7 +2036,14 @@ async function submitCredential() {
     if (form.ssoRefEdited) item = applySsoAccountChoice(item, form.ssoRefLogicalId || "", vaultItems.value);
     if (form.groupMembers.length || item.passwordGroupId && (!form.providerId || providers.value.some(provider => provider.id === form.providerId && ['local', 'mdbx2', 'monica-webdav', 'bitwarden', 'keepass'].includes(provider.kind)))) {
       const passwordGroupId = item.passwordGroupId || crypto.randomUUID();
-      const members = [ { ...item, passwordGroupId }, ...form.groupMembers.map(member => ({ ...(member.original || (member.customFields ? createProjectPassword({ ...item, passwordGroupId }, member) : createLoginItem({ title: item.title, providerRefs: item.providerRefs.map(ref => ({ providerId: ref.providerId })) }))), id: member.id, username: member.username, password: member.password, ...(member.customFields ? { customFields: member.customFields } : {}), ...(member.totpSecret !== undefined ? { totpSecret: member.totpSecret } : {}), passwordGroupId })) ];
+      const members = [{ ...item, passwordGroupId }, ...form.groupMembers.map(member => ({
+        ...(member.original || (member.customFields ? createProjectPassword({ ...item, passwordGroupId }, member)
+          : createLoginItem({ title: item.title, providerRefs: item.providerRefs.map(ref => ({ providerId: ref.providerId })) }))),
+        id: member.id, username: member.username, password: member.password, passwordGroupId,
+        ...(member.customFields ? { customFields: member.customFields } : {}),
+        ...(member.totpSecret !== undefined ? { totpSecret: member.totpSecret } : {}),
+        ...(member.boundTotpItemId !== undefined ? { boundTotpItemId: member.boundTotpItemId } : {}),
+      }))];
       const expected = Object.fromEntries([...(existing ? [[existing.id,existing.updatedAt]] : []), ...form.groupMembers.flatMap(member => member.original ? [[member.id,member.original.updatedAt]] : [])]);
       const allowLockedAutofill = form.allowLockedAutofill && form.loginType === "PASSWORD" && !form.archived;
       const removedItemIds = removedProjectItemIds(form, members);
@@ -1801,14 +2099,15 @@ function applySpecialRaw(): void {
 }
 
 async function refreshSpecialQr(): Promise<void> {
-  specialQrDataUrl.value = "";
-  specialQrError.value = "";
+  clearSpecialQr();
+  const request = specialQrRevision;
   try {
-    specialQrDataUrl.value = form.loginType === "BARCODE" && barcodeRenderMode.value === "code128"
+    const image = form.loginType === "BARCODE" && barcodeRenderMode.value === "code128"
       ? await createCode128DataUrl(specialPayloadValue())
       : await createQrDataUrl(specialPayloadValue());
+    if (request === specialQrRevision) specialQrDataUrl.value = image;
   } catch (cause) {
-    specialQrError.value = cause instanceof Error ? cause.message : tr('无法生成条码。');
+    if (request === specialQrRevision) specialQrError.value = cause instanceof Error ? cause.message : tr('无法生成条码。');
   }
 }
 
@@ -1820,6 +2119,7 @@ async function copySpecialPayload(): Promise<void> {
 }
 
 function clearSpecialQr(): void {
+  specialQrRevision++;
   specialQrDataUrl.value = "";
   specialQrError.value = "";
 }
@@ -1852,11 +2152,11 @@ async function removeCredential(item: LoginItem) {
     } catch (cause) { showNotice(cause instanceof Error ? cause.message : tr("删除失败，原账号保留。")); }
     return;
   }
-  if (!window.confirm(tr('确定删除“{0}”吗？此操作会进入同步删除队列。', { 0: item.title }))) return;
+  if (!window.confirm(tr('将“{0}”移到回收站？可在回收站恢复。{1}', { 0: item.title, 1: isLocalOnlyVaultItem(item, providers.value) ? '' : tr('删除也会同步到关联的密码源。') }))) return;
   try {
     await vaultClient.deleteItem(item.id);
     await refreshItems();
-    showNotice(tr('登录项已删除。'));
+    showNotice(tr('已移到回收站，可在回收站恢复。'));
   } catch (error) {
     showNotice(errorMessage(error));
   }
@@ -2127,16 +2427,29 @@ function resolveProviderConflict(conflict: ProviderConflictSummary, resolution: 
   const title = conflictTitle(conflict);
   const remoteLabel = providerConflictRemoteLabel(provider?.kind);
   confirmationError.value = "";
+  if (resolution === 'stop-recovery') {
+    confirmationDialog.value = { kind: 'provider-conflict', providerId: conflict.providerId, conflictId: conflict.id, resolution,
+      title: tr('停止原操作？'), message: tr('只停止原副本中尚未执行的请求。已提交部分不会撤销，其他副本已传播的结果不受此操作影响。'),
+      context: tr('先保存停止决定，再核对各来源。未知结果仍保留原库和草稿；重启后只允许查询或重试停止，不会继续旧删除。'),
+      confirmLabel: tr('确认停止未执行部分'), tone: 'attention' };
+    return;
+  }
+  if (resolution === 'discard-draft') {
+    confirmationDialog.value = { kind: 'provider-conflict', providerId: conflict.providerId, conflictId: conflict.id, resolution,
+      title: tr('删除保留草稿？'), message: tr('只删除这次操作保留的草稿和审阅记录。已写入各数据库的项目保持不变。'),
+      context: tr('请先确认草稿中需要的内容已经另行保存。此操作无法撤销。'), confirmLabel: tr('删除草稿'), tone: 'danger' };
+    return;
+  }
   confirmationDialog.value = {
     kind: "provider-conflict",
     providerId: conflict.providerId,
     conflictId: conflict.id,
     resolution,
-    title: resolution === "keep-local" ? tr('保留浏览器版本？') : conflict.remote ? tr('采用{0}？', { 0: remoteLabel }) : tr('接受远端删除？'),
-    message: resolution === "keep-local" ? tr('下次同步会把浏览器版本写回“{0}”。', { 0: provider?.name || tr('远端密码源') }) : conflict.remote ? tr('此操作会丢弃当前浏览器修改，并采用{0}。', { 0: remoteLabel }) : tr('此操作会接受服务器端删除结果。'),
-    context: resolution === "keep-local" ? tr('“{0}”的{1}将在下次同步时被浏览器版本替换；未知字段仍按当前密码源的保留规则处理。', { 0: title, 1: remoteLabel }) : conflict.remote ? tr('“{0}”将使用{1}；用户名、密码、备注和自定义字段不会进入确认界面。', { 0: title, 1: remoteLabel }) : tr('“{0}”将从当前活动列表移除，删除状态继续由当前密码源的加密记录保存。', { 0: title }),
-    confirmLabel: resolution === "keep-local" ? tr('确认保留浏览器版本') : conflict.remote ? tr('确认采用{0}', { 0: remoteLabel }) : tr('确认接受远端删除'),
-    tone: resolution === "keep-local" ? "attention" : "danger"
+    title: resolution === 'review-project' ? tr('重新审阅完整项目') : resolution === "keep-local" ? tr('保留浏览器版本？') : conflict.remote ? tr('采用{0}？', { 0: remoteLabel }) : tr('接受远端删除？'),
+    message: resolution === 'review-project' ? tr('重新读取所有来源的当前项目，保留已保存部分。旧操作的后续删除和移动不会继续。') : resolution === "keep-local" ? tr('下次同步会把浏览器版本写回“{0}”。', { 0: provider?.name || tr('远端密码源') }) : conflict.remote ? tr('此操作会丢弃当前浏览器修改，并采用{0}。', { 0: remoteLabel }) : tr('此操作会接受服务器端删除结果。'),
+    context: resolution === 'review-project' ? tr('原草稿继续加密保留。不同来源分别显示；请重新编辑并确认任何删除、移动或附件归属变更。') : resolution === "keep-local" ? tr('“{0}”的{1}将在下次同步时被浏览器版本替换；未知字段仍按当前密码源的保留规则处理。', { 0: title, 1: remoteLabel }) : conflict.remote ? tr('“{0}”将使用{1}；用户名、密码、备注和自定义字段不会进入确认界面。', { 0: title, 1: remoteLabel }) : tr('“{0}”将从当前活动列表移除，删除状态继续由当前密码源的加密记录保存。', { 0: title }),
+    confirmLabel: resolution === 'review-project' ? tr('读取当前项目') : resolution === "keep-local" ? tr('确认保留浏览器版本') : conflict.remote ? tr('确认采用{0}', { 0: remoteLabel }) : tr('确认接受远端删除'),
+    tone: resolution === "keep-local" || resolution === 'review-project' ? "attention" : "danger"
   };
 }
 
@@ -2152,8 +2465,23 @@ function providerConflictRemoteLabel(kind: ProviderAccount["kind"] | undefined):
 }
 
 async function applyProviderConflictResolution(conflict: ProviderConflictSummary, resolution: ProviderConflictResolution) {
-  await vaultClient.resolveProviderConflict(conflict.id, resolution);
+  let reviewed;
+  try { reviewed = await vaultClient.resolveProviderConflict(conflict.id, resolution); }
+  catch (error) {
+    // Stop intent may already be durable even if a source could not reply.
+    // Refresh the card so the next action remains query/retry-stop.
+    if (resolution === 'stop-recovery') await refreshProviders();
+    throw error;
+  }
   await Promise.all([refreshItems(), refreshProviders()]);
+  if (resolution === 'stop-recovery') { showNotice(tr('已核对停止结果，原草稿保留，请重新审阅当前项目。')); return; }
+  if (resolution === 'discard-draft') { closeNativeDraft(); showNotice(tr('草稿已删除，数据库项目保持不变。')); return; }
+  if (resolution === 'review-project') {
+    const item = reviewed?.[0] && await vaultClient.getItem(reviewed[0]);
+    showNotice(tr('当前来源已重新读取，旧草稿仍加密保留。'));
+    if (item) editFromDetail(item);
+    return;
+  }
   showNotice(tr('同步冲突已原子解决。'));
 }
 
@@ -2732,7 +3060,13 @@ async function connectBitwarden() {
     }
     await refreshProviders();
     closeBitwardenDialog();
-    showNotice(tr('Bitwarden 已连接；点击立即同步导入密码库。'));
+    if (activeSection.value === 'sends') {
+      await nextTick();
+      document.getElementById('main-content')?.focus({ preventScroll: true });
+      showNotice(tr('Bitwarden 已连接。'));
+    } else {
+      showNotice(tr('Bitwarden 已连接；点击立即同步导入密码库。'));
+    }
   } catch (error) {
     bitwardenError.value = errorMessage(error);
   } finally {
@@ -2855,10 +3189,13 @@ async function changeMasterPassword() {
   securityError.value = "";
   if (passwordChange.newPassword && passwordChange.newPassword.length < MIN_MASTER_PASSWORD_LENGTH) return void (securityError.value = tr('新主密码至少需要 {0} 个字符，或留空改为设备密钥。', { 0: MIN_MASTER_PASSWORD_LENGTH }));
   if (passwordChange.newPassword !== passwordChange.confirmation) return void (securityError.value = tr('两次输入的新主密码不一致。'));
+  const requestedMode = passwordChange.newPassword ? "master-password" : "device-key";
   securityBusy.value = "password";
   try {
     await vaultClient.changeMasterPassword(passwordChange.currentPassword, passwordChange.newPassword);
-    rememberProtectionMode(passwordChange.newPassword ? "master-password" : "device-key");
+    rememberProtectionMode(requestedMode);
+    if (windowsHelloStatus.value) windowsHelloStatus.value = { ...windowsHelloStatus.value, protectionMode: requestedMode };
+    void refreshWindowsHelloStatus();
     passwordChange.currentPassword = "";
     passwordChange.newPassword = "";
     passwordChange.confirmation = "";
@@ -2883,6 +3220,11 @@ function handleAuthError(error: unknown) {
     clearVaultView();
     runtimeReloadRequired.value = true;
   }
+  if (errorCode(error) === 'RUNTIME_UNAVAILABLE') {
+    clearVaultView();
+    auth.masterPassword = auth.confirmation = "";
+    startupFailed.value = true;
+  }
   authError.value = errorMessage(error);
 }
 
@@ -2901,9 +3243,11 @@ function errorCode(error: unknown): string | undefined {
 </script>
 
 <template>
-  <m3e-theme :color="themeColor" :scheme="activeScheme" variant="monochrome" motion="standard" strong-focus>
+  <m3e-theme :color="themeColor" :scheme="activeScheme" :variant="themeVariant" :motion="themeVariant === 'monochrome' ? 'standard' : 'expressive'" strong-focus>
     <div v-if="loading" class="loading">
-      <img class="brand-logo" src="/icons/logo-256.png" width="48" height="48" alt="" /><h1>Monica</h1><p>{{ tr('正在检查加密密码库…') }}</p>
+      <img class="brand-logo" src="/icons/logo-256.png" width="48" height="48" alt="" />
+      <m3e-loading-indicator variant="contained" aria-hidden="true"></m3e-loading-indicator>
+      <h1>Monica</h1><p>{{ tr('正在检查加密密码库…') }}</p>
     </div>
 
     <section v-else-if="lifecycle !== 'unlocked'" class="login vault-auth">
@@ -2916,49 +3260,55 @@ function errorCode(error: unknown): string | undefined {
             <p class="supporting">{{ tr('请先保存其他 Monica 窗口中的修改。重新加载后，再打开 Monica。') }}</p>
             <m3e-button variant="filled" type="button" @click="reloadRuntime">{{ tr('重新加载扩展') }}</m3e-button>
           </div>
+          <div v-else-if="startupFailed" class="stack vault-startup-error" role="alert">
+            <h1>{{ tr('操作失败，请重试。') }}</h1>
+            <p class="supporting">{{ authError }}</p>
+            <m3e-button variant="filled" type="button" @click="initialize">{{ tr('重试') }}</m3e-button>
+          </div>
           <section v-else-if="lifecycle === 'uninitialized' && authAction === 'start'" class="stack first-run-start" aria-labelledby="first-run-title">
             <div class="login-heading"><h1 id="first-run-title">{{ tr('首次使用') }}</h1></div>
             <div class="first-run-actions">
-              <button type="button" @click="chooseFirstRunAction('create')"><m3e-icon name="add" aria-hidden="true" /><span>{{ tr('创建密码库') }}</span><m3e-icon name="chevron_right" aria-hidden="true" /></button>
-              <button type="button" @click="chooseFirstRunAction('mdbx')"><m3e-icon name="folder_open" aria-hidden="true" /><span>{{ tr('打开已有的密码库') }}</span><m3e-icon name="chevron_right" aria-hidden="true" /></button>
-              <button type="button" @click="chooseFirstRunAction('restore')"><m3e-icon name="restore" aria-hidden="true" /><span>{{ tr('恢复插件备份') }}</span><m3e-icon name="chevron_right" aria-hidden="true" /></button>
+              <button type="button" @click="chooseFirstRunAction('create')"><M3eIconBadge class="first-run-icon" tone="primary" size="40px" icon-size="22px" aria-hidden="true"><m3e-icon name="add" /></M3eIconBadge><span>{{ tr('创建密码库') }}</span><m3e-icon name="chevron_right" aria-hidden="true" /></button>
+              <button type="button" @click="chooseFirstRunAction('mdbx')"><M3eIconBadge class="first-run-icon" tone="secondary" size="40px" icon-size="22px" aria-hidden="true"><m3e-icon name="folder_open" /></M3eIconBadge><span>{{ tr('打开已有的密码库') }}</span><m3e-icon name="chevron_right" aria-hidden="true" /></button>
+              <button type="button" @click="chooseFirstRunAction('wifi')"><M3eIconBadge class="first-run-icon" tone="tertiary" size="40px" icon-size="22px" aria-hidden="true"><m3e-icon name="wifi" /></M3eIconBadge><span>{{ tr('通过 Wi-Fi 导入') }}</span><m3e-icon name="chevron_right" aria-hidden="true" /></button>
+              <button type="button" @click="chooseFirstRunAction('restore')"><M3eIconBadge class="first-run-icon" tone="tertiary" size="40px" icon-size="22px" aria-hidden="true"><m3e-icon name="restore" /></M3eIconBadge><span>{{ tr('恢复备份') }}</span><m3e-icon name="chevron_right" aria-hidden="true" /></button>
             </div>
           </section>
           <form v-else class="stack auth-form" @submit.prevent="submitAuthForm">
           <button v-if="lifecycle === 'uninitialized'" type="button" class="auth-back" :disabled="authBusy || Boolean(securityBusy) || firstRunImportBusy" @click="chooseFirstRunAction('start')"><m3e-icon name="arrow_back" aria-hidden="true" />{{ tr('返回') }}</button>
-          <div class="login-heading"><h1 class="auth-step-heading" tabindex="-1">{{ lifecycle === 'uninitialized' ? authAction === 'create' ? tr('创建加密密码库') : authAction === 'mdbx' ? tr('打开已有的密码库') : tr('恢复插件备份') : tr('解锁 Monica') }}</h1><p class="supporting">{{ lifecycle === 'uninitialized' ? (authAction === 'create' ? tr('主密码可选，也可使用设备密钥。') : authAction === 'mdbx' ? tr('打开已有的 MDBX、KDBX 或完整备份，并同时选择插件保护方式。') : tr('恢复插件状态（条目与密码源配置）。独立 MDBX 数据库需要单独的 MDBX 备份。')) : protectionMode === 'device-key' ? tr('设备密钥模式可留空解锁。') : tr('输入主密码解锁。') }}</p></div>
-          <template v-if="lifecycle !== 'uninitialized' || authAction === 'create'">
-          <m3e-form-field v-field-label variant="outlined" hide-required-marker class="field auth-password-field"><label slot="label">{{ lifecycle === 'uninitialized' || protectionMode === 'device-key' ? tr('主密码（可选）') : tr('主密码') }}</label><input v-model="auth.masterPassword" :aria-label="tr('主密码')" type="password" :minlength="auth.masterPassword ? MIN_MASTER_PASSWORD_LENGTH : undefined" autocomplete="current-password" autofocus /></m3e-form-field>
-          <m3e-form-field v-field-label variant="outlined" hide-required-marker v-if="lifecycle === 'uninitialized'" class="field auth-password-field"><label slot="label">{{ tr('确认主密码') }}</label><input v-model="auth.confirmation" type="password" :minlength="auth.confirmation ? MIN_MASTER_PASSWORD_LENGTH : undefined" autocomplete="new-password" /></m3e-form-field>
+          <div class="login-heading"><h1 class="auth-step-heading" tabindex="-1">{{ lifecycle === 'uninitialized' ? authAction === 'wifi' ? tr('通过 Wi-Fi 导入') : authAction === 'create' ? tr('创建加密密码库') : authAction === 'mdbx' ? tr('打开已有的密码库') : tr('恢复备份') : tr('解锁 Monica') }}</h1><p v-if="lifecycle === 'uninitialized' && authAction !== 'create'" class="supporting">{{ authAction === 'wifi' ? tr('先设置本机保护，再从另一台设备接收。Wi-Fi 导入需要本机通信组件；取消或失败会保留已创建的密码库。') : authAction === 'mdbx' ? tr('打开已有的 MDBX、KDBX 或完整备份，并同时选择插件保护方式。') : tr('选择备份并核对内容，再确认恢复。原文件会保留。') }}</p></div>
+          <template v-if="lifecycle !== 'uninitialized' || authAction === 'create' || authAction === 'wifi'">
+          <m3e-form-field v-field-label variant="filled" hide-subscript="always" hide-required-marker class="field auth-password-field"><label slot="label">{{ lifecycle === 'uninitialized' || protectionMode === 'device-key' ? tr('主密码（可选）') : tr('主密码') }}</label><input v-model="auth.masterPassword" :aria-label="tr('主密码')" type="password" :minlength="auth.masterPassword ? MIN_MASTER_PASSWORD_LENGTH : undefined" autocomplete="current-password" autofocus /></m3e-form-field>
+          <m3e-form-field v-field-label variant="filled" hide-subscript="always" hide-required-marker v-if="lifecycle === 'uninitialized'" class="field auth-password-field"><label slot="label">{{ tr('确认主密码') }}</label><input v-model="auth.confirmation" type="password" :minlength="auth.confirmation ? MIN_MASTER_PASSWORD_LENGTH : undefined" autocomplete="new-password" /></m3e-form-field>
           <p v-if="lifecycle === 'uninitialized'" class="settings-safety-note">{{ auth.masterPassword ? tr('主密码保护：每次解锁需要主密码。请保存独立加密备份，忘记密码后无法直接找回。') : tr('设备密钥保护：依赖当前浏览器与操作系统，使用此浏览器配置的人可解锁。创建后可绑定 Windows Hello；请保存独立加密备份以便迁移或恢复。') }}</p>
           </template>
           <div v-if="lifecycle === 'locked' && windowsHelloStatus?.unlockAvailable" class="hello-unlock-action">
             <m3e-button variant="tonal" type="button" :disabled="Boolean(windowsHelloBusy) || authBusy" @click="unlockVaultWithWindowsHello"><m3e-icon slot="icon" name="fingerprint"></m3e-icon>{{ windowsHelloBusy === 'verify' ? tr('正在等待 Windows Hello…') : tr('使用 Windows Hello 解锁') }}</m3e-button>
-            <small>{{ tr('仅解锁当前浏览器会话。') }}</small>
           </div>
           <p v-else-if="lifecycle === 'locked' && windowsHelloStatus?.vaultEnrolled && !windowsHelloStatus.bindingConsistent" class="supporting hello-status-note">{{ tr('Windows Hello 绑定不可用。') }}</p>
           <p v-else-if="lifecycle === 'locked' && windowsHelloStatus?.vaultEnrolled && !windowsHelloStatus.native.available" class="supporting hello-status-note">{{ tr('Windows Hello 暂不可用。') }}</p>
           <p v-else-if="lifecycle === 'locked' && windowsHelloError" class="supporting hello-status-note">{{ tr('Windows Hello 状态检查失败。') }}</p>
           <p v-if="authError" class="form-error" role="alert">{{ authError }}</p>
-          <m3e-button v-if="lifecycle !== 'uninitialized' || authAction === 'create'" variant="filled" type="submit" :disabled="authBusy">{{ authBusy ? tr('处理中…') : lifecycle === 'uninitialized' ? tr('创建并解锁') : tr('解锁') }}</m3e-button>
+          <p v-if="authError && lifecycle === 'locked'" class="supporting">{{ tr('请先检查输入法、大小写和主密码后重试。若仍无法解锁，可展开备份恢复；恢复前请保留当前数据与原始备份。') }}</p>
+          <m3e-button v-if="lifecycle !== 'uninitialized' || authAction === 'create' || authAction === 'wifi'" variant="filled" type="submit" :disabled="authBusy">{{ authBusy ? tr('处理中…') : lifecycle === 'uninitialized' ? authAction === 'wifi' ? tr('继续到 Wi-Fi 接收') : tr('创建并解锁') : tr('解锁') }}</m3e-button>
           <FirstRunMdbxImport v-if="lifecycle === 'uninitialized' && authAction === 'mdbx'" @completed="finishFirstRunMdbx" @busy-change="firstRunImportBusy = $event" />
-          <div v-if="lifecycle === 'uninitialized' && authAction === 'restore' || lifecycle === 'locked' && windowsHelloStatus?.vaultEnrolled" class="recovery-panel stack">
-            <div><strong>{{ lifecycle === 'locked' ? tr('备份恢复') : tr('恢复插件备份') }}</strong><p class="supporting">{{ lifecycle === 'uninitialized' ? tr('恢复插件状态（条目与密码源配置）。独立 MDBX 数据库需要单独的 MDBX 备份。') : tr('选择备份文件恢复。') }}</p></div>
+          <div v-if="lifecycle === 'uninitialized' && authAction === 'restore' || lifecycle === 'locked' && (windowsHelloStatus?.vaultEnrolled || authError)" class="recovery-panel stack">
+            <m3e-button v-if="lifecycle === 'uninitialized'" variant="filled" type="button" @click="unifiedBackupIntent = 'restore'"><m3e-icon slot="icon" name="restore" aria-hidden="true" />{{ tr('选择备份并恢复') }}</m3e-button>
+            <details class="legacy-backup-options legacy-backup-card"><summary class="legacy-backup-summary"><m3e-icon name="restore_page" aria-hidden="true" /><span>{{ tr('旧版整库备份恢复') }}</span></summary><div class="legacy-backup-inner"><p class="supporting">{{ tr('用于恢复旧版 JSON 备份。请保留原文件，确认后才会写入。') }}</p>
             <label class="file-action"><m3e-icon name="upload" aria-hidden="true"></m3e-icon><span>{{ tr('选择加密整库备份') }}</span><input type="file" :aria-label="tr('选择加密整库备份')" accept="application/json,.json" @change="selectEncryptedBackup" /></label>
             <template v-if="selectedEncryptedBackup">
-              <p class="supporting">{{ tr('已选择：{0}', { 0: selectedEncryptedBackupName }) }}</p>
+              <p class="supporting legacy-backup-picked">{{ tr('已选择：{0}', { 0: selectedEncryptedBackupName }) }}</p>
               <m3e-form-field v-field-label variant="filled" hide-required-marker class="field"><label slot="label">{{ tr('备份密码') }}</label><input v-model="restoreForm.backupPassword" type="password" autocomplete="current-password" /></m3e-form-field>
               <m3e-button variant="tonal" type="button" :disabled="Boolean(securityBusy)" @click="restoreEncryptedVault">{{ securityBusy === 'restore' ? tr('正在恢复…') : lifecycle === 'locked' ? tr('验证备份并替换恢复') : tr('恢复并解锁') }}</m3e-button>
             </template>
-            <p v-if="securityError" class="form-error" role="alert">{{ securityError }}</p>
+            <p v-if="securityError" class="form-error" role="alert">{{ securityError }}</p></div></details>
           </div>
           </form>
-        <div class="security-note"><m3e-icon name="encrypted"></m3e-icon><span>{{ tr('AES-256-GCM · 会话级解锁') }}</span></div>
         </div>
       </m3e-card>
     </section>
 
-    <div v-else class="shell" :class="{ 'nav-open': mobileNavOpen }">
+    <div v-else class="shell" :class="{ 'nav-open': mobileNavOpen }" :inert="filterDialogOpen">
       <a class="skip-link" href="#main-content">{{ tr('跳到主内容') }}</a>
       <div v-if="narrowNavigation && mobileNavOpen" class="navigation-scrim" aria-hidden="true" @click="closeNavigation()"></div>
       <aside id="primary-navigation" class="sidebar" :inert="narrowNavigation && !mobileNavOpen" :aria-hidden="narrowNavigation && !mobileNavOpen ? true : undefined" :role="narrowNavigation && mobileNavOpen ? 'dialog' : undefined" :aria-modal="narrowNavigation && mobileNavOpen ? true : undefined" :aria-label="narrowNavigation && mobileNavOpen ? tr('主导航') : undefined">
@@ -2966,23 +3316,28 @@ function errorCode(error: unknown): string | undefined {
         <nav :aria-label="tr('主导航')">
           <section>
             <p class="nav-title">{{ tr('密码库') }}</p>
-            <button class="nav-item" :class="{ selected: activeSection === 'vault' }" :aria-current="activeSection === 'vault' ? 'page' : undefined" type="button" @click="navigate('vault')"><m3e-icon name="list"></m3e-icon><span>{{ tr('全部项目') }}</span><span class="nav-count">{{ vaultItems.length - credentials.length + allCredentialGroups.length }}</span></button>
-            <button class="nav-item" :class="{ selected: activeSection === 'passwords' }" :aria-current="activeSection === 'passwords' ? 'page' : undefined" type="button" @click="navigate('passwords')"><m3e-icon name="password"></m3e-icon><span>{{ tr('登录项') }}</span><span class="nav-count">{{ allCredentialGroups.length }}</span></button>
-            <button class="nav-item" :class="{ selected: activeSection === 'wallet' }" :aria-current="activeSection === 'wallet' ? 'page' : undefined" type="button" @click="navigate('wallet')"><m3e-icon name="wallet"></m3e-icon><span>{{ tr('钱包与身份') }}</span><span class="nav-count">{{ walletItems.length }}</span></button>
-            <button class="nav-item" :class="{ selected: activeSection === 'notes' }" :aria-current="activeSection === 'notes' ? 'page' : undefined" type="button" @click="navigate('notes')"><m3e-icon name="note_stack"></m3e-icon><span>{{ tr('安全笔记') }}</span><span class="nav-count">{{ noteItems.length }}</span></button>
-            <button class="nav-item" :class="{ selected: activeSection === 'totp' }" :aria-current="activeSection === 'totp' ? 'page' : undefined" type="button" @click="navigate('totp')"><m3e-icon name="timer"></m3e-icon><span>{{ tr('动态验证码') }}</span><span class="nav-count">{{ authenticatorCount }}</span></button>
-            <button class="nav-item" :class="{ selected: activeSection === 'steam' }" :aria-current="activeSection === 'steam' ? 'page' : undefined" type="button" @click="navigate('steam')"><m3e-icon name="sports_esports"></m3e-icon><span>Steam</span><span class="nav-count">{{ steamItems.length }}</span></button>
-            <button class="nav-item" :class="{ selected: activeSection === 'passkeys' }" :aria-current="activeSection === 'passkeys' ? 'page' : undefined" type="button" @click="navigate('passkeys')"><m3e-icon name="key_vertical"></m3e-icon><span>Passkey</span><span class="nav-count">{{ passkeyItems.length }}</span></button>
-            <button class="nav-item" :class="{ selected: activeSection === 'sends' }" :aria-current="activeSection === 'sends' ? 'page' : undefined" type="button" @click="navigate('sends')"><m3e-icon name="send"></m3e-icon><span>{{ tr('安全发送') }}</span></button>
-            <button class="nav-item" :class="{ selected: activeSection === 'archive' }" :aria-current="activeSection === 'archive' ? 'page' : undefined" type="button" @click="navigate('archive')"><m3e-icon name="archive"></m3e-icon><span>{{ tr('归档') }}</span><span class="nav-count">{{ archivedItems.length }}</span></button>
-            <button class="nav-item" :class="{ selected: activeSection === 'trash' }" :aria-current="activeSection === 'trash' ? 'page' : undefined" type="button" @click="navigate('trash')"><m3e-icon name="delete"></m3e-icon><span>{{ tr('回收站') }}</span><span class="nav-count">{{ deletedItems.length }}</span></button>
-            <button class="nav-item" :class="{ selected: activeSection === 'providers' }" :aria-current="activeSection === 'providers' ? 'page' : undefined" type="button" @click="navigate('providers')"><m3e-icon name="cloud_sync"></m3e-icon><span>{{ tr('密码源') }}</span></button>
+            <button class="nav-item" :class="{ selected: activeSection === 'vault' }" :aria-current="activeSection === 'vault' ? 'page' : undefined" type="button" @click="navigate('vault')"><m3e-icon name="list"></m3e-icon><span>{{ tr('全部项目') }}</span><span class="nav-count" :class="{ 'nav-count--zero': vaultItems.length - credentials.length + allCredentialGroups.length === 0 }">{{ vaultItems.length - credentials.length + allCredentialGroups.length }}</span></button>
+            <button class="nav-item" :class="{ selected: activeSection === 'passwords' }" :aria-current="activeSection === 'passwords' ? 'page' : undefined" type="button" @click="navigate('passwords')"><m3e-icon name="password"></m3e-icon><span>{{ tr('登录项') }}</span><span class="nav-count" :class="{ 'nav-count--zero': allCredentialGroups.length === 0 }">{{ allCredentialGroups.length }}</span></button>
+            <button class="nav-item" :class="{ selected: activeSection === 'wallet' }" :aria-current="activeSection === 'wallet' ? 'page' : undefined" type="button" @click="navigate('wallet')"><m3e-icon name="wallet"></m3e-icon><span>{{ tr('钱包与身份') }}</span><span class="nav-count" :class="{ 'nav-count--zero': walletItems.length === 0 }">{{ walletItems.length }}</span></button>
+            <button class="nav-item" :class="{ selected: activeSection === 'notes' }" :aria-current="activeSection === 'notes' ? 'page' : undefined" type="button" @click="navigate('notes')"><m3e-icon name="note_stack"></m3e-icon><span>{{ tr('安全笔记') }}</span><span class="nav-count" :class="{ 'nav-count--zero': noteItems.length === 0 }">{{ noteItems.length }}</span></button>
+            <button class="nav-item" :class="{ selected: activeSection === 'totp' }" :aria-current="activeSection === 'totp' ? 'page' : undefined" type="button" @click="navigate('totp')"><m3e-icon name="timer"></m3e-icon><span>{{ tr('动态验证码') }}</span><span class="nav-count" :class="{ 'nav-count--zero': authenticatorCount === 0 }">{{ authenticatorCount }}</span></button>
           </section>
           <section>
-            <p class="nav-title">{{ tr('插件') }}</p>
-            <button v-if="cliIntegrationEnabled" class="nav-item" :class="{ selected: activeSection === 'cli' }" :aria-current="activeSection === 'cli' ? 'page' : undefined" type="button" @click="navigate('cli')"><m3e-icon name="terminal"></m3e-icon><span>{{ tr('CLI 内容管理') }}</span><span class="nav-count">{{ tr('不完善') }}</span></button>
-            <button class="nav-item" :class="{ selected: activeSection === 'settings' }" :aria-current="activeSection === 'settings' ? 'page' : undefined" type="button" @click="navigate('settings')"><m3e-icon name="settings"></m3e-icon><span>{{ tr('设置与备份') }}</span></button>
+            <p class="nav-title">{{ tr('专项凭据') }}</p>
+            <button class="nav-item" :class="{ selected: activeSection === 'passkeys' }" :aria-current="activeSection === 'passkeys' ? 'page' : undefined" type="button" @click="navigate('passkeys')"><m3e-icon name="key_vertical"></m3e-icon><span>Passkey</span><span class="nav-count" :class="{ 'nav-count--zero': passkeyItems.length === 0 }">{{ passkeyItems.length }}</span></button>
+            <button class="nav-item" :class="{ selected: activeSection === 'steam' }" :aria-current="activeSection === 'steam' ? 'page' : undefined" type="button" @click="navigate('steam')"><m3e-icon name="sports_esports"></m3e-icon><span>Steam</span><span class="nav-count" :class="{ 'nav-count--zero': steamItems.length === 0 }">{{ steamItems.length }}</span></button>
+            <button class="nav-item" :class="{ selected: activeSection === 'sends' }" :aria-current="activeSection === 'sends' ? 'page' : undefined" type="button" @click="navigate('sends')"><m3e-icon name="send"></m3e-icon><span>{{ tr('安全发送') }}</span></button>
+          </section>
+          <section>
+            <p class="nav-title">{{ tr('来源与整理') }}</p>
+            <button class="nav-item" :class="{ selected: activeSection === 'providers' }" :aria-current="activeSection === 'providers' ? 'page' : undefined" type="button" @click="navigate('providers')"><m3e-icon name="cloud_sync"></m3e-icon><span>{{ tr('密码源') }}</span><span v-if="providerAttentionCount" class="nav-status-dot nav-status-dot--attention" aria-hidden="true"></span><span v-else-if="externalProviderCount" class="nav-status-dot" aria-hidden="true"></span></button>
+            <button class="nav-item" :class="{ selected: activeSection === 'archive' }" :aria-current="activeSection === 'archive' ? 'page' : undefined" type="button" @click="navigate('archive')"><m3e-icon name="archive"></m3e-icon><span>{{ tr('归档') }}</span><span class="nav-count" :class="{ 'nav-count--zero': archivedItems.length === 0 }">{{ archivedItems.length }}</span></button>
+            <button class="nav-item" :class="{ selected: activeSection === 'trash' }" :aria-current="activeSection === 'trash' ? 'page' : undefined" type="button" @click="navigate('trash')"><m3e-icon name="delete"></m3e-icon><span>{{ tr('回收站') }}</span><span class="nav-count" :class="{ 'nav-count--zero': deletedItems.length === 0 }">{{ deletedItems.length }}</span></button>
+          </section>
+          <section>
+            <p class="nav-title">{{ tr('工具与设置') }}</p>
             <button class="nav-item" :class="{ selected: activeSection === 'generator' }" :aria-current="activeSection === 'generator' ? 'page' : undefined" type="button" @click="navigate('generator')"><m3e-icon name="tune"></m3e-icon><span>{{ tr('生成器') }}</span></button>
+            <button class="nav-item" :class="{ selected: activeSection === 'settings' }" :aria-current="activeSection === 'settings' ? 'page' : undefined" type="button" @click="navigate('settings')"><m3e-icon name="settings"></m3e-icon><span>{{ tr('设置与备份') }}</span></button>
           </section>
         </nav>
         <div class="sidebar-footer">
@@ -2992,14 +3347,15 @@ function errorCode(error: unknown): string | undefined {
       </aside>
 
       <main id="main-content" :class="{ 'settings-main': activeSection === 'settings', 'item-selection-page': selectionAvailable && selectingItems }" :inert="narrowNavigation && mobileNavOpen" tabindex="-1">
-        <header class="page-appbar">
+        <header class="page-appbar" :class="{ 'page-appbar--settings': activeSection === 'settings' || activeSection === 'generator' || (activeSection === 'providers' && syncableBitwardenProviders.length <= 1), 'page-appbar--no-search': !searchableSection && activeSection !== 'settings' }">
           <m3e-icon-button class="mobile-menu" :aria-label="tr('打开导航')" aria-controls="primary-navigation" :aria-expanded="mobileNavOpen" @click="openNavigation"><m3e-icon name="menu"></m3e-icon></m3e-icon-button>
-          <div v-if="activeSection !== 'settings' && activeSection !== 'cli'" class="appbar-trailing">
-            <m3e-search-bar class="appbar-search" clearable :clear-label="tr('清除搜索')" @clear="query = ''"><m3e-icon slot="leading" name="search"></m3e-icon><input slot="input" v-model="query" type="search" autocomplete="off" :spellcheck="false" :aria-label="tr('搜索密码库')" :placeholder="tr('搜索当前分类')" /></m3e-search-bar>
+          <div v-if="activeSection !== 'settings'" class="appbar-trailing">
+            <m3e-search-bar v-if="searchableSection" class="appbar-search" clearable :clear-label="tr('清除搜索')" @clear="query = ''"><m3e-icon slot="leading" name="search"></m3e-icon><input slot="input" v-model="query" type="search" autocomplete="off" :spellcheck="false" :aria-label="tr('搜索密码库')" :placeholder="tr('搜索')" /></m3e-search-bar>
             <div class="appbar-actions">
               <m3e-button v-if="activeSection === 'providers' && syncableBitwardenProviders.length > 1" variant="tonal" :disabled="syncingAllBitwarden || Boolean(activeSyncProviderId)" @click="syncAllBitwarden"><m3e-icon slot="icon" name="sync"></m3e-icon>{{ syncingAllBitwarden ? tr('正在同步') : tr('同步全部') }}</m3e-button>
               <m3e-button v-if="filterableSection" class="appbar-filter" variant="tonal" :title="managerFilterSummary || tr('筛选')" :aria-label="tr('筛选')" @click="filterDialogOpen = true"><m3e-icon slot="icon" name="tune"></m3e-icon><span class="appbar-action-label">{{ tr('筛选') }}</span><span v-if="hasActiveManagerFilter" class="filter-count">{{ (databaseSourceFilter !== 'all' ? 1 : 0) + (folderFilter !== 'all' ? 1 : 0) + activeQuickFilters.length + (kindFilter ? 1 : 0) }}</span></m3e-button>
-              <CreateSplitButton :context="activeSection" :current-type="currentCreateType" :label="createButtonLabel" @primary="selectCreateType(currentCreateType ?? 'PASSWORD')" @browse="openCreateDialog" @select="selectCreateType" />
+              <m3e-button v-if="activeSection === 'passkeys'" variant="filled" @click="passkeyGuideOpen = true"><m3e-icon slot="icon" name="help" />{{ tr('如何添加通行密钥') }}</m3e-button>
+              <CreateSplitButton v-else-if="filterableSection" :context="activeSection" :current-type="currentCreateType" :label="createButtonLabel" @primary="selectCreateType(currentCreateType ?? 'PASSWORD')" @browse="openCreateDialog" @select="selectCreateType" />
             </div>
           </div>
         </header>
@@ -3007,79 +3363,40 @@ function errorCode(error: unknown): string | undefined {
         <div :key="activeSection" class="page-view">
         <h1 v-if="activeSection === 'passwords'" class="visually-hidden">{{ sectionTitle(activeSection) }}</h1>
         <div v-else-if="activeSection !== 'settings'" class="page-heading">
-          <div><h1>{{ sectionTitle(activeSection) }}</h1><p>{{ sectionDescription(activeSection) }}</p></div>
+          <div><h1>{{ sectionTitle(activeSection) }}</h1><p v-if="sectionLead">{{ sectionLead }}</p></div>
         </div>
         <p class="sr-status" aria-live="polite">{{ notice }}</p>
         <div v-if="filterableSection" class="vault-browse-bar" :inert="filterDialogOpen">
-          <m3e-button v-if="selectionAvailable && !selectingItems" data-enter-selection variant="text" :title="tr('长按或右键项目进入多选')" @click="selectingItems = true">{{ tr('多选') }}</m3e-button>
+          <m3e-button v-if="selectionAvailable && !selectingItems" data-enter-selection variant="text" :title="tr('长按或从项目菜单进入多选')" @click="selectingItems = true">{{ tr('多选') }}</m3e-button>
           <m3e-button v-if="activeSection === 'passkeys' || activeSection === 'steam'" variant="tonal" @click="openSectionBatchTransfer"><m3e-icon slot="icon" name="drive_file_move" />{{ tr('批量传输') }}</m3e-button>
           <p class="vault-result-count" role="status">{{ tr('{0} 个结果', { 0: listTotal }) }}</p>
         </div>
-        <div v-if="filterDialogOpen" class="modal-backdrop" role="presentation" @mousedown.self="filterDialogOpen = false">
-          <section class="filter-dialog" role="dialog" aria-modal="true" aria-labelledby="filter-dialog-title">
-            <header>
-              <h2 id="filter-dialog-title">{{ tr('筛选密码库') }}</h2>
-              <m3e-icon-button :aria-label="tr('关闭筛选')" @click="filterDialogOpen = false"><m3e-icon name="close" /></m3e-icon-button>
-            </header>
-            <div class="filter-dialog-body">
-              <section class="filter-section" aria-labelledby="filter-quick-title">
-                <h3 id="filter-quick-title">{{ tr('快捷筛选') }}</h3>
-                <div class="filter-chip-row" role="group" :aria-label="tr('快捷筛选条件')">
-                  <m3e-button v-for="option in managerQuickFilterOptions" :key="option.key" :variant="hasAndroidFilter(option.key) ? 'tonal' : 'outlined'" type="button" toggle :selected.prop="hasAndroidFilter(option.key)" @beforeinput.prevent @click="toggleAndroidQuickFilter(option.key)">
-                    <m3e-icon slot="icon" :name="hasAndroidFilter(option.key) ? 'check' : option.icon" />{{ option.label }}
-                  </m3e-button>
-                </div>
-              </section>
-              <div class="filter-scope-fields">
-                <m3e-form-field v-field-label variant="filled" hide-required-marker hide-subscript="always" class="field filter-kind-field">
-                  <label slot="label">{{ tr('项目类型') }}</label>
-                  <component :is="materialSelectTag" @input="kindFilter = ($event.target as HTMLElement &amp; { value: string }).value === 'all' ? undefined : ($event.target as HTMLElement &amp; { value: string }).value as VaultItemKind">
-                    <component :is="materialOptionTag" :selected.prop="!kindFilter" value="all">{{ tr('全部类型') }}</component>
-                    <component :is="materialOptionTag" v-for="kind in (['login','api-token','card','identity','billing-address','payment-account','secure-note','totp','passkey'] as VaultItemKind[])" :key="kind" :selected.prop="kindFilter === kind" :value="kind">{{ itemKindLabel(kind) }}</component>
-                  </component>
-                </m3e-form-field>
-                <m3e-form-field v-field-label variant="filled" hide-required-marker hide-subscript="always" class="field filter-source-field">
-                  <label slot="label">{{ tr('当前数据库') }}</label>
-                  <component :is="materialSelectTag" @input="databaseSourceFilter = ($event.target as HTMLElement &amp; { value: string }).value">
-                    <component :is="materialOptionTag" :selected.prop="databaseSourceFilter === 'all'" value="all">{{ tr('全部数据库') }}</component>
-                    <component :is="materialOptionTag" :selected.prop="databaseSourceFilter === 'local'" value="local">{{ tr('Monica 本地库') }}</component>
-                    <component :is="materialOptionTag" v-for="source in databaseSources" :key="source.id" :selected.prop="databaseSourceFilter === source.id" :value="source.id">{{ providerDisplayName(source) }}</component>
-                  </component>
-                </m3e-form-field>
-              </div>
-              <section class="filter-section filter-folders" aria-labelledby="filter-folders-title">
-                <h3 id="filter-folders-title">{{ tr('文件夹') }}</h3>
-                <FolderScopeList v-model="folderFilter" :folders="databaseFolders" :source-names="sourceNames" :show-source="databaseSourceFilter === 'all'" />
-              </section>
-            </div>
-            <footer>
-              <p class="filter-result-count" role="status">{{ tr('{0} 个结果', { 0: listTotal }) }}</p>
-              <div class="filter-footer-actions">
-                <m3e-button variant="text" :disabled="!hasActiveManagerFilter" @click="clearManagerFilters()">{{ tr('清除筛选') }}</m3e-button>
-                <m3e-button variant="filled" @click="filterDialogOpen = false">{{ tr('完成') }}</m3e-button>
-              </div>
-            </footer>
-          </section>
+        <div v-if="filterableSection && activeFilterChips.length && !selectingItems" class="active-filter-strip" role="region" :aria-label="tr('当前筛选')" :inert="filterDialogOpen">
+          <span class="active-filter-label">{{ tr('当前筛选') }}</span>
+          <div class="active-filter-chips">
+            <button v-for="chip in activeFilterChips" :key="chip.id" type="button" class="active-filter-chip" :aria-label="tr('移除筛选：{0}', { 0: chip.label })" @click="chip.clear()">
+              <m3e-icon :name="chip.icon" aria-hidden="true" />
+              <span>{{ chip.label }}</span>
+              <m3e-icon class="active-filter-chip-close" name="close" aria-hidden="true" />
+            </button>
+          </div>
+          <m3e-button class="active-filter-clear" variant="text" @click="clearManagerFilters()">{{ tr('清除筛选') }}</m3e-button>
         </div>
 
-
-        <section v-else-if="activeSection === 'wallet' || activeSection === 'totp' || activeSection === 'steam'" class="tile-page" :aria-label="sectionTitle(activeSection)">
-          <div v-if="activeSection === 'wallet'" class="wallet-kind-filter" role="group" :aria-label="tr('项目类型')">
+        <section v-if="activeSection === 'wallet' || activeSection === 'totp' || activeSection === 'steam'" class="tile-page" :aria-label="sectionTitle(activeSection)">
+          <m3e-button-group v-if="activeSection === 'wallet'" class="wallet-kind-filter" variant="connected" size="small" disable-role role="group" :aria-label="tr('项目类型')">
             <m3e-button :variant="!kindFilter ? 'filled' : 'tonal'" toggle :selected.prop="!kindFilter" @beforeinput.prevent @click="kindFilter = undefined">{{ tr('全部类型') }}</m3e-button>
             <m3e-button v-for="kind in (['card','identity','billing-address','payment-account'] as VaultItemKind[])" :key="kind" :variant="kindFilter === kind ? 'filled' : 'tonal'" toggle :selected.prop="kindFilter === kind" @beforeinput.prevent @click="kindFilter = kind">{{ itemKindLabel(kind) }}</m3e-button>
-          </div>
+          </m3e-button-group>
           <OtpTileCountdown v-if="tileOtpPeriod" :period="tileOtpPeriod" />
           <div v-if="visibleTileItems.length" class="vault-tile-grid" :class="{ 'vault-tile-grid--wallet': activeSection === 'wallet' }">
             <VaultItemTile v-for="item in visibleTileItems" :key="item.id" :item="item" :selection="itemSelection(item)" :selected="selectedItemIds.has(item.id)" :group-size="item.kind==='login'?credentialGroupSize(item):undefined" :provider-label="providerName(item)" :shared-period="tileOtpPeriod" :has-attachments="Boolean(attachmentProvidersFor(item).length)" :has-history="Boolean(keePassHistoryProvidersFor(item).length)" :consume-otp="advanceHotpItem" @open="openTile(item)" @details="runTileAction('details', item)" @edit="runTileAction('edit', item)" @remove="runTileAction('remove', item)" @attachments="runTileAction('attachments', item)" @history="runTileAction('history', item)" />
           </div>
-          <div v-else class="empty-state tile-page-empty"><m3e-icon :name="activeSection === 'steam' ? 'sports_esports' : activeSection === 'wallet' ? 'wallet' : 'timer'" /><h2>{{ query || hasActiveManagerFilter ? tr('没有匹配项目') : activeSection === 'steam' ? tr('还没有 Steam 验证器') : tr('还没有{0}', { 0: sectionTitle(activeSection) }) }}</h2><p>{{ query ? tr('换一个关键词试试。') : hasActiveManagerFilter ? tr('调整分类或快捷筛选条件。') : tr('从密码源同步，或使用右上角的添加操作。') }}</p><m3e-button v-if="activeSection === 'steam' && !query && !hasActiveManagerFilter" variant="filled" :aria-label="tr('添加 Steam Guard 验证器')" @click="openVaultCreate('totp')">{{ tr('添加 Steam') }}</m3e-button></div>
+          <div v-else class="empty-state tile-page-empty"><M3eIconBadge class="empty-state-badge" :tone="emptyStateTone(activeSection)" size="72px" icon-size="32px" aria-hidden="true"><m3e-icon :name="activeSection === 'steam' ? 'sports_esports' : activeSection === 'wallet' ? 'wallet' : 'timer'" /></M3eIconBadge><h2>{{ query || hasActiveManagerFilter ? tr('没有匹配项目') : activeSection === 'steam' ? tr('还没有 Steam 验证器') : tr('还没有{0}', { 0: sectionTitle(activeSection) }) }}</h2><p>{{ query ? tr('换一个关键词试试。') : hasActiveManagerFilter ? tr('调整分类或快捷筛选条件。')  : tr('从密码源同步，或使用右上角的添加操作。') }}</p><m3e-button v-if="activeSection === 'steam' && !query && !hasActiveManagerFilter" variant="filled" :aria-label="tr('添加 Steam Guard 验证器')" @click="openVaultCreate('totp')">{{ tr('添加 Steam') }}</m3e-button></div>
         </section>
-
-        <CliManagement v-else-if="activeSection === 'cli' && cliIntegrationEnabled" />
-
         <GeneratorPanel v-else-if="activeSection === 'generator'" :providers="webDavProviders" />
 
-        <BitwardenSendsPanel v-else-if="activeSection === 'sends'" :providers="providers" :query="query" />
+        <BitwardenSendsPanel v-else-if="activeSection === 'sends'" :providers="providers" :query="query" @connect="openBitwarden()" />
 
         <section v-else-if="activeSection === 'archive' || activeSection === 'trash'" class="content-grid lifecycle-page">
           <PasswordProjectPendingRestores v-if="activeSection === 'trash'" :providers="providers" :runtime-statuses="mdbx2RuntimeStatuses" :revision="removalRevision" @unlock="openMdbx2Dialog" @completed="handleMdbx2BatchTransferCompleted" />
@@ -3088,74 +3405,45 @@ function errorCode(error: unknown): string | undefined {
           </div>
           <m3e-card variant="filled" class="data-card vault-list-card motion-card">
             <div v-if="(activeSection === 'archive' ? filteredArchiveItems : filteredDeletedItems).length" slot="content" class="item-grid">
-              <article v-for="item in listPagination.slice((activeSection === 'archive' ? filteredArchiveItems : filteredDeletedItems))" :key="item.id" class="item-card row-clickable" @click="openVaultDetail(item)">
+              <article v-for="item in listPagination.slice((activeSection === 'archive' ? filteredArchiveItems : filteredDeletedItems))" :key="item.id" :data-item-id="item.id" class="item-card row-clickable" :class="{ 'item-card--menu-open': contextMenu?.item.id === item.id }" @click="openVaultDetail(item)" @contextmenu.prevent="openItemContextMenu(item, $event.clientX, $event.clientY, ($event.currentTarget as HTMLElement)?.querySelector<HTMLElement>('.item-card-more') ?? ($event.currentTarget as HTMLElement))" @keydown="handleItemRowKeydown($event, item)">
                 <m3e-focus-ring :for="vaultRowDomId(item.id)" class="vault-row-focus" inward />
-                <m3e-list-action :id="vaultRowDomId(item.id)" role="presentation" class="item-card-main" v-list-action="tr('查看{0}详情', { 0: item.title })" @click.stop="openVaultDetail(item)"><WebsiteIcon slot="leading" class="row-icon" :item="item" :fallback="itemIcon(item.kind)" /><strong :title="item.title">{{ item.title }}</strong><small slot="supporting-text">{{ item.kind === 'passkey' ? vaultItemStatus(item) : itemKindLabel(item.kind) }}</small></m3e-list-action>
+                <m3e-list-action :id="vaultRowDomId(item.id)" role="presentation" class="item-card-main" v-list-action="tr('查看{0}详情', { 0: item.title })" @click.stop="openVaultDetail(item)"><M3eIconBadge slot="leading" class="vault-row-badge" :tone="vaultItemTone(item.kind, item.kind === 'totp' && item.otpType === 'STEAM')" size="38px" icon-size="20px"><WebsiteIcon class="row-icon" :item="item" :fallback="itemIcon(item.kind)" /></M3eIconBadge><strong :title="item.title">{{ item.title }}</strong><small slot="supporting-text" class="item-supporting-desktop">{{ item.kind === 'passkey' ? vaultItemStatus(item) : itemKindLabel(item.kind) }}</small><small slot="supporting-text" class="item-supporting-narrow">{{ item.kind === 'passkey' ? vaultItemStatus(item) : (homeItemSummary(item) || itemKindLabel(item.kind)) }}</small></m3e-list-action>
                 <div class="item-card-summary"><span class="item-summary-text" :title="homeItemSummary(item)">{{ homeItemSummary(item) }}</span></div>
                 <div class="item-card-meta"><PasskeyStatus v-if="item.kind === 'passkey'" :item="item" :providers="providers" /><span :title="providerName(item)">{{ providerName(item) }}</span><time :datetime="item.deletedAt || item.archivedAt || item.updatedAt">{{ new Date(item.deletedAt || item.archivedAt || item.updatedAt).toLocaleDateString(locale) }}</time></div>
                 <m3e-button v-if="activeSection === 'trash' && restoreCohortLeaders.has(item.id)" variant="tonal" class="restore-project-action" data-restore-project :aria-label="tr('整组恢复 {0}', {0: item.title})" @click.stop="openProjectRestore(item)"><m3e-icon slot="icon" name="restore" />{{ tr('整组恢复 · {0} 个密码', {0: restoreCohortLeaders.get(item.id)!.length}) }}</m3e-button>
-                <div v-if="item.kind !== 'opaque' || isLocalOnlyVaultItem(item, providers)" class="item-card-actions" @click.stop><m3e-icon-button v-if="activeSection === 'archive' && item.kind === 'login'" :aria-label="tr('编辑归档的 {0}', { 0: item.title })" @click="openEdit(item)"><m3e-icon name="edit"></m3e-icon></m3e-icon-button><m3e-icon-button v-if="activeSection === 'archive' && isEditableVaultItem(item)" :aria-label="tr('编辑归档的 {0}', { 0: item.title })" @click="openVaultEdit(item)"><m3e-icon name="edit"></m3e-icon></m3e-icon-button><m3e-icon-button v-if="activeSection === 'archive'" :aria-label="tr('取消归档 {0}', { 0: item.title })" :disabled="unarchivingItemIds.includes(item.id)" @click="unarchiveItem(item)"><m3e-icon name="unarchive"></m3e-icon></m3e-icon-button><m3e-icon-button v-if="activeSection === 'archive'" :aria-label="tr('删除归档的 {0}', { 0: item.title })" @click="removeVaultItem(item)"><m3e-icon name="delete"></m3e-icon></m3e-icon-button><m3e-icon-button v-else :aria-label="tr('恢复 {0}', { 0: item.title })" @click="restoreDeletedItem(item)"><m3e-icon name="restore"></m3e-icon></m3e-icon-button></div>
+                <div class="item-card-actions" @click.stop><m3e-icon-button class="item-card-more" type="button" :aria-label="tr('更多操作：{0}', { 0: item.title })" :title="tr('更多操作')" aria-haspopup="menu" :aria-expanded="contextMenu?.item.id === item.id" @click="openItemMoreMenu($event, item)"><m3e-icon name="more_vert"></m3e-icon></m3e-icon-button></div>
               </article>
             </div>
-            <div v-else class="empty-state" slot="content"><m3e-icon :name="activeSection === 'archive' ? 'archive' : 'delete'" /><h2>{{ query || hasActiveManagerFilter ? tr('没有匹配项目') : activeSection === 'archive' ? tr('还没有归档项目') : tr('回收站为空') }}</h2><p>{{ query ? tr('换一个关键词试试。') : hasActiveManagerFilter ? tr('调整分类或快捷筛选条件。') : activeSection === 'archive' ? tr('归档项目会从普通列表和自动填充候选中隐藏。') : tr('Bitwarden 软删除项目会保留在这里，恢复前不会永久清除。') }}</p></div>
+            <div v-else class="empty-state" slot="content"><M3eIconBadge class="empty-state-badge" :tone="emptyStateTone(activeSection)" size="72px" icon-size="32px" aria-hidden="true"><m3e-icon :name="activeSection === 'archive' ? 'archive' : 'delete'" /></M3eIconBadge><h2>{{ query || hasActiveManagerFilter ? tr('没有匹配项目') : activeSection === 'archive' ? tr('还没有归档项目') : tr('回收站为空') }}</h2><p>{{ query ? tr('换一个关键词试试。') : hasActiveManagerFilter ? tr('调整分类或快捷筛选条件。') : activeSection === 'archive' ? tr('归档项目会从普通列表和自动填充候选中隐藏。') : tr('Bitwarden 软删除项目会保留在这里，恢复前不会永久清除。') }}</p></div>
           </m3e-card>
         </section>
 
         <section v-else-if="activeSection === 'vault' || activeSection === 'passwords' || activeSection === 'api-tokens' || activeSection === 'notes' || activeSection === 'passkeys'" class="content-grid">
           <m3e-card variant="filled" class="data-card vault-list-card motion-card">
             <div v-if="filteredSectionItems.length" slot="content" class="item-grid">
-              <article v-for="item in listPagination.slice(filteredSectionItems)" :key="item.id" v-item-selection="itemSelection(item)" :data-item-id="item.id" class="item-card row-clickable" :class="{ 'item-selection-active': selectingItems, 'item-selected': selectedItemIds.has(item.id) }" @click="openVaultDetail(item)">
+              <article v-for="item in listPagination.slice(filteredSectionItems)" :key="item.id" v-item-selection="itemSelection(item)" :data-item-id="item.id" class="item-card row-clickable" :class="{ 'item-selection-active': selectingItems, 'item-selected': selectedItemIds.has(item.id), 'item-card--menu-open': contextMenu?.item.id === item.id, 'item-card--has-otp': itemCarriesAuthenticator(item) }" @click="openVaultDetail(item)" @keydown="handleItemRowKeydown($event, item)">
                 <m3e-focus-ring :for="vaultRowDomId(item.id)" class="vault-row-focus" inward />
-                <m3e-list-action :id="vaultRowDomId(item.id)" role="presentation" class="item-card-main" v-list-action="selectingItems ? tr('选择或取消选择 {0}', {0: item.title}) : tr('查看{0}详情', { 0: item.title })" @click.stop="openVaultDetail(item)"><WebsiteIcon slot="leading" class="row-icon" :item="item" :fallback="itemIcon(item.kind)" /><strong :title="item.title">{{ item.title }}</strong><small slot="supporting-text">{{ item.kind === 'passkey' ? vaultItemStatus(item) : itemKindLabel(item.kind) }}<template v-if="item.kind === 'login' && credentialGroupSize(item) > 1"> · {{ tr('{0} 条密码', { 0: credentialGroupSize(item) }) }}</template><template v-if="item.favorite"> · {{ tr('已收藏') }}</template></small><span v-if="item.kind === 'login' && lockedAutofillIds.includes(item.id)" slot="supporting-text" class="locked-autofill-badge"><m3e-icon name="lock_open" />{{ tr('免解锁填写') }}</span></m3e-list-action>
-                <div class="item-card-summary"><template v-if="itemCarriesAuthenticator(item)"><span class="item-card-otp" data-selection-ignore :inert="selectingItems" @click.stop><TotpCodeCell :item="item" allow-use :consume-code="advanceHotpItem" /></span></template><span v-else class="item-summary-text" :title="homeItemSummary(item)">{{ homeItemSummary(item) }}</span></div>
+                <m3e-list-action :id="vaultRowDomId(item.id)" role="presentation" class="item-card-main" v-list-action="selectingItems ? tr('选择或取消选择 {0}', {0: item.title}) : tr('查看{0}详情', { 0: item.title })" @click.stop="openVaultDetail(item)"><M3eIconBadge slot="leading" class="vault-row-badge" :tone="vaultItemTone(item.kind, item.kind === 'totp' && item.otpType === 'STEAM')" :active="selectedItemIds.has(item.id)" size="38px" icon-size="20px"><WebsiteIcon class="row-icon" :item="item" :fallback="itemIcon(item.kind)" /></M3eIconBadge><strong :title="item.title">{{ item.title }}</strong><small slot="supporting-text" class="item-supporting-desktop">{{ item.kind === 'passkey' ? vaultItemStatus(item) : itemKindLabel(item.kind) }}<template v-if="item.kind === 'login' && credentialGroupSize(item) > 1"> · {{ tr('{0} 条密码', { 0: credentialGroupSize(item) }) }}</template><template v-if="item.favorite"> · {{ tr('已收藏') }}</template></small><small slot="supporting-text" class="item-supporting-narrow">{{ item.kind === 'passkey' ? vaultItemStatus(item) : (homeItemSummary(item) || itemKindLabel(item.kind)) }}<template v-if="item.kind === 'login' && credentialGroupSize(item) > 1"> · {{ tr('{0} 条密码', { 0: credentialGroupSize(item) }) }}</template></small><span v-if="item.kind === 'login' && lockedAutofillIds.includes(item.id)" slot="supporting-text" class="locked-autofill-badge"><m3e-icon name="lock_open" />{{ tr('免解锁填写') }}</span></m3e-list-action>
+                <div class="item-card-summary" :class="{ 'item-card-summary--otp': itemCarriesAuthenticator(item) }"><template v-if="itemCarriesAuthenticator(item)"><span class="item-card-otp" data-selection-ignore :inert="selectingItems" @click.stop><TotpCodeCell :item="item" allow-use :consume-code="advanceHotpItem" /></span></template><span v-else class="item-summary-text" :title="homeItemSummary(item)">{{ homeItemSummary(item) }}</span></div>
                 <div class="item-card-meta"><PasskeyStatus v-if="item.kind === 'passkey'" :item="item" :providers="providers" /><span :title="providerName(item)">{{ providerName(item) }}</span><time :datetime="item.updatedAt">{{ new Date(item.updatedAt).toLocaleDateString(locale) }}</time></div>
                 <ItemSelectionCheck v-if="selectingItems" :title="item.title" :selected="selectedItemIds.has(item.id)" :disabled="item.kind === 'opaque' || selectionBusy" />
-                <div v-else class="item-card-actions" @click.stop><m3e-icon-button v-if="keePassHistoryProvidersFor(item).length" :aria-label="tr('查看 {0} 的 KeePass 历史', { 0: item.title })" @click="openKeePassHistory(item)"><m3e-icon name="history"></m3e-icon></m3e-icon-button><m3e-icon-button v-if="attachmentProvidersFor(item).length" :aria-label="tr('管理 {0} 的附件', { 0: item.title })" @click="openAttachmentDialog(item)"><m3e-icon name="attach_file"></m3e-icon></m3e-icon-button><m3e-icon-button v-if="item.kind === 'login' || isEditableVaultItem(item)" :aria-label="item.kind === 'login' ? tr('编辑登录项') : tr('编辑{0}', { 0: itemKindLabel(item.kind) })" @click="item.kind === 'login' ? openEdit(item) : openVaultEdit(item)"><m3e-icon name="edit"></m3e-icon></m3e-icon-button><m3e-icon-button v-if="item.kind !== 'opaque' || isLocalOnlyVaultItem(item, providers)" :aria-label="item.kind === 'login' ? tr('删除登录项') : tr('删除{0}', { 0: itemKindLabel(item.kind) })" @click="removeVaultItem(item)"><m3e-icon name="delete"></m3e-icon></m3e-icon-button></div>
+                <div v-else class="item-card-actions" @click.stop><m3e-icon-button class="item-card-more" type="button" :aria-label="tr('更多操作：{0}', { 0: item.title })" :title="tr('更多操作')" aria-haspopup="menu" :aria-expanded="contextMenu?.item.id === item.id" @click="openItemMoreMenu($event, item)"><m3e-icon name="more_vert"></m3e-icon></m3e-icon-button></div>
               </article>
             </div>
-            <div v-else class="empty-state" slot="content"><m3e-icon :name="activeSection === 'notes' ? 'note_stack' : 'key_vertical'"></m3e-icon><h2>{{ query || hasActiveManagerFilter ? tr('没有匹配项目') : activeSection === 'vault' ? tr('还没有保存的项目') : tr('还没有{0}', { 0: sectionTitle(activeSection) }) }}</h2><p>{{ query ? tr('换一个关键词试试。') : hasActiveManagerFilter ? tr('调整分类或快捷筛选条件。') : tr('从密码源同步，或使用右上角的添加操作。') }}</p></div>
+            <div v-else class="empty-state" slot="content"><M3eIconBadge class="empty-state-badge" :tone="emptyStateTone(activeSection)" size="72px" icon-size="32px" aria-hidden="true"><m3e-icon :name="activeSection === 'notes' ? 'note_stack' : 'key_vertical'"></m3e-icon></M3eIconBadge><h2>{{ query || hasActiveManagerFilter ? tr('没有匹配项目') : activeSection === 'vault' ? tr('还没有保存的项目') : tr('还没有{0}', { 0: sectionTitle(activeSection) }) }}</h2><p>{{ query ? tr('换一个关键词试试。') : hasActiveManagerFilter ? tr('调整分类或快捷筛选条件。') : activeSection === 'passkeys' ? tr('在网站的账号安全设置中创建通行密钥，并选择 Monica 保存。') : tr('从密码源同步，或使用右上角的添加操作。') }}</p></div>
           </m3e-card>
         </section>
 
         <section v-else-if="activeSection === 'providers'" class="provider-page">
-          <section class="provider-connection-group" aria-labelledby="provider-connect-title">
-            <h2 id="provider-connect-title">{{ tr('添加密码源') }}</h2>
-            <GroupedSettingsList class="provider-connect-grid" :aria-label="tr('添加密码源')">
-              <button class="settings-nav-entry connect-source connect-source-card" type="button" @click="openMdbx2Dialog()">
-                <span class="settings-nav-icon connect-icon"><m3e-icon name="database" aria-hidden="true" /></span>
-                <span class="settings-nav-copy"><strong>{{ tr('连接 MDBX2 保险库') }}</strong><small>{{ tr('直接新建、导入备份或从 WebDAV 加入，无需安装组件') }}</small></span>
-                <m3e-icon class="settings-nav-chevron" name="chevron_right" aria-hidden="true" />
-              </button>
-              <button class="settings-nav-entry connect-source connect-source-card" type="button" @click="newWebDav">
-                <span class="settings-nav-icon connect-icon"><m3e-icon name="folder_copy" aria-hidden="true" /></span>
-                <span class="settings-nav-copy"><strong>{{ tr('连接 Monica Android WebDAV') }}</strong><small>{{ tr('读取并无损写回 Monica_Backups 快照') }}</small></span>
-                <m3e-icon class="settings-nav-chevron" name="chevron_right" aria-hidden="true" />
-              </button>
-              <button class="settings-nav-entry connect-source connect-source-card" type="button" @click="openOneDriveDialog()">
-                <span class="settings-nav-icon connect-icon"><m3e-icon name="cloud" aria-hidden="true" /></span>
-                <span class="settings-nav-copy"><strong>{{ tr('连接 OneDrive') }}</strong><small>{{ tr('登录 Microsoft 并同步 KDBX 数据库') }}</small></span>
-                <m3e-icon class="settings-nav-chevron" name="chevron_right" aria-hidden="true" />
-              </button>
-              <button class="settings-nav-entry connect-source connect-source-card" type="button" @click="openKeePassDialog()">
-                <span class="settings-nav-icon connect-icon"><m3e-icon name="key" aria-hidden="true" /></span>
-                <span class="settings-nav-copy"><strong>{{ tr('连接 KeePass') }}</strong><small>{{ tr('打开本地 KDBX 或连接 WebDAV 文件') }}</small></span>
-                <m3e-icon class="settings-nav-chevron" name="chevron_right" aria-hidden="true" />
-              </button>
-              <button class="settings-nav-entry connect-source connect-source-card" type="button" @click="openBitwarden()">
-                <span class="settings-nav-icon connect-icon"><m3e-icon name="shield" aria-hidden="true" /></span>
-                <span class="settings-nav-copy"><strong>{{ tr('连接 Bitwarden') }}</strong><small>{{ tr('官方 US/EU 或标准自托管服务') }}</small></span>
-                <m3e-icon class="settings-nav-chevron" name="chevron_right" aria-hidden="true" />
-              </button>
-            </GroupedSettingsList>
-          </section>
-
           <Mdbx2PendingMoves :providers="providers" :runtime-statuses="mdbx2RuntimeStatuses" @unlock="openMdbx2Dialog" @completed="handleMdbx2BatchTransferCompleted" />
           <PasswordProjectPendingRemovals :providers="providers" :runtime-statuses="mdbx2RuntimeStatuses" :revision="removalRevision" @unlock="openProjectRemovalSource" @completed="handleMdbx2BatchTransferCompleted" />
           <PasswordProjectPendingRestores :providers="providers" :runtime-statuses="mdbx2RuntimeStatuses" :revision="removalRevision" @unlock="openMdbx2Dialog" @completed="handleMdbx2BatchTransferCompleted" />
-          <div class="provider-list" :aria-label="tr('已连接的密码源')">
+          <section class="provider-connected-group" aria-labelledby="provider-connected-title">
+            <h2 id="provider-connected-title">{{ tr('已连接的密码源') }}</h2>
+            <div class="provider-list" :aria-label="tr('已连接的密码源')">
             <m3e-card v-for="provider in mdbx2Providers" :key="provider.id" variant="filled" class="motion-card source-card" :data-home-provider-id="provider.id" tabindex="-1"><div slot="content" class="stack">
-              <div class="source-title"><span class="source-icon"><m3e-icon name="database"></m3e-icon></span><div><h2>{{ provider.name }}</h2><p>{{ String(provider.config.remotePath || tr('本机加密工作副本')) }}</p></div></div>
-              <span class="state" :class="mdbx2StateClass(provider)">{{ mdbx2StateLabel(provider) }}</span>
+              <div class="source-card-head"><div class="source-title"><M3eIconBadge class="source-icon" :tone="providerTone('mdbx2')" size="44px" icon-size="22px" aria-hidden="true"><m3e-icon name="database"></m3e-icon></M3eIconBadge><div><h2>{{ provider.name }}</h2><p>{{ String(provider.config.remotePath || tr('本机加密工作副本')) }}</p></div></div>
+              <span class="state" :class="mdbx2StateClass(provider)">{{ mdbx2StateLabel(provider) }}</span></div>
               <p v-if="provider.lastError" class="form-error">{{ provider.lastError }}</p>
               <div class="mdbx2-card-facts" :aria-label="tr('MDBX2 状态摘要')">
                 <span><strong>{{ mdbx2RuntimeFor(provider.id)?.open ? tr('已解锁') : tr('已锁定') }}</strong><small>{{ tr('本机副本') }}</small></span>
@@ -3166,33 +3454,36 @@ function errorCode(error: unknown): string | undefined {
               <p v-if="mdbx2SyncFor(provider.id)?.hasLocalChanges" class="supporting">{{ tr('本机存在尚未发布的 Commit 或 state delta。') }}</p>
               <p v-if="queueFor(provider.id)?.pending" class="supporting">{{ tr('同步队列：{0} 项', { 0: queueFor(provider.id)?.pending ?? 0 }) }}</p>
               <div v-if="mdbx2SyncFor(provider.id)?.blockedStreamCount" class="provider-conflict"><strong>{{ tr('远端 stream 已受阻') }}</strong><p>{{ tr('检测到序号缺口、摘要碰撞、缺失父 Commit 或 Blob 未完成。同步不会跳过该位置，也不会静默覆盖。') }}</p></div>
-              <div v-for="conflict in conflictsFor(provider.id)" :key="conflict.id" class="provider-conflict"><strong>{{ conflictTitle(conflict) }}</strong><p>{{ conflict.reason }}</p><small>{{ tr('检测于 {0}；敏感字段不在此处显示。', { 0: new Date(conflict.detectedAt).toLocaleString(locale) }) }}</small><div v-if="conflict.local || conflict.remote" class="conflict-actions"><m3e-button v-if="conflict.local" variant="tonal" :disabled="Boolean(webDavBusy)" @click="resolveProviderConflict(conflict, 'keep-local')">{{ tr('保留浏览器版本') }}</m3e-button><m3e-button variant="text" :disabled="Boolean(webDavBusy)" @click="resolveProviderConflict(conflict, 'use-remote')">{{ conflict.remote ? tr('采用 MDBX2 版本') : tr('接受远端删除') }}</m3e-button></div></div>
-              <p class="provider-capability-note"><m3e-icon name="info"></m3e-icon><span>{{ tr('含外部附件时导出完整备份 ZIP，可在插件中直接打开。Android 暂不支持直接恢复此 ZIP，请保留完整备份。') }}</span></p>
+              <div v-for="conflict in conflictsFor(provider.id)" :key="conflict.id" class="provider-conflict"><strong>{{ conflictTitle(conflict) }}</strong><p>{{ tr(conflict.reason) }}</p><small><time :datetime="conflict.detectedAt">{{ new Date(conflict.detectedAt).toLocaleString(locale) }}</time></small><NativeRecoveryActions v-if="conflict.nativeReview" :conflict="conflict" :busy="Boolean(webDavBusy)" @inspect="inspectNativeDraft(conflict)" @resolve="resolveProviderConflict(conflict, $event)" /><div v-else-if="conflict.local || conflict.remote" class="conflict-actions"><m3e-button v-if="conflict.local" variant="tonal" :disabled="Boolean(webDavBusy)" @click="resolveProviderConflict(conflict, 'keep-local')">{{ tr('保留浏览器版本') }}</m3e-button><m3e-button variant="text" :disabled="Boolean(webDavBusy)" @click="resolveProviderConflict(conflict, 'use-remote')">{{ conflict.remote ? tr('采用 MDBX2 版本') : tr('接受远端删除') }}</m3e-button></div></div>
               <p class="supporting">{{ provider.lastSyncAt ? tr('上次同步：{0}', { 0: new Date(provider.lastSyncAt).toLocaleString(locale) }) : mdbx2SyncFor(provider.id)?.initialized ? tr('增量同步已注册，尚未执行首次同步。') : tr('尚未发布或注册 WebDAV bootstrap。') }}</p>
               <div class="source-actions">
-                <m3e-button variant="tonal" :disabled="!mdbx2RuntimeFor(provider.id)?.open || Boolean(mdbx2Busy)" @click="openMdbx2BatchTransfer(provider)"><m3e-icon slot="icon" name="drive_file_move"></m3e-icon>{{ tr('批量传输') }}</m3e-button>
                 <m3e-button v-if="activeSyncProviderId === provider.id" variant="text" @click="cancelProviderSync(provider)"><m3e-icon slot="icon" name="cancel"></m3e-icon>{{ tr('取消同步') }}</m3e-button>
-                <m3e-button v-else-if="mdbx2CanSync(provider)" variant="tonal" :disabled="Boolean(webDavBusy) || Boolean(mdbx2Busy)" @click="syncProvider(provider)"><m3e-icon slot="icon" name="sync"></m3e-icon>{{ queueFor(provider.id)?.failed ? tr('重试同步') : tr('立即同步') }}</m3e-button>
-                <m3e-button v-else variant="tonal" :disabled="Boolean(mdbx2Busy)" @click="openMdbx2Dialog(provider)"><m3e-icon slot="icon" :name="mdbx2RuntimeFor(provider.id)?.open ? 'cloud_upload' : 'lock_open'"></m3e-icon>{{ mdbx2RuntimeFor(provider.id)?.open ? tr('配置并发布') : tr('解锁并设置') }}</m3e-button>
+                <m3e-button v-else-if="mdbx2CanSync(provider)" variant="filled" :disabled="Boolean(webDavBusy) || Boolean(mdbx2Busy)" @click="syncProvider(provider)"><m3e-icon slot="icon" name="sync"></m3e-icon>{{ queueFor(provider.id)?.failed ? tr('重试同步') : tr('立即同步') }}</m3e-button>
+                <m3e-button v-else variant="filled" :disabled="Boolean(mdbx2Busy)" @click="openMdbx2Dialog(provider)"><m3e-icon slot="icon" :name="mdbx2RuntimeFor(provider.id)?.open ? 'cloud_upload' : 'lock_open'"></m3e-icon>{{ mdbx2RuntimeFor(provider.id)?.open ? tr('配置并发布') : tr('解锁并设置') }}</m3e-button>
+                <m3e-button variant="text" :disabled="!mdbx2RuntimeFor(provider.id)?.open || Boolean(mdbx2Busy)" @click="openMdbx2BatchTransfer(provider)"><m3e-icon slot="icon" name="drive_file_move"></m3e-icon>{{ tr('批量传输') }}</m3e-button>
                 <m3e-button v-if="mdbx2RuntimeFor(provider.id)?.open" variant="text" :disabled="Boolean(mdbx2Busy)" @click="lockMdbx2(provider)"><m3e-icon slot="icon" name="lock"></m3e-icon>{{ activeMdbx2ProviderId === provider.id && mdbx2Busy === 'lock' ? tr('锁定中…') : tr('锁定') }}</m3e-button>
                 <m3e-button v-if="mdbx2RuntimeFor(provider.id)?.open" variant="text" :disabled="Boolean(mdbx2Busy) || Boolean(webDavBusy)" @click="exportMdbx2(provider)"><m3e-icon slot="icon" name="download" />{{ tr('导出 MDBX2 完整备份') }}</m3e-button>
                 <m3e-button v-if="mdbx2Busy === 'export' && activeMdbx2ProviderId === provider.id" variant="text" @click="mdbxExportAbort?.abort()">{{ tr('取消导出') }}</m3e-button>
                 <m3e-icon-button :aria-label="tr('管理 MDBX2')" @click="openMdbx2Dialog(provider)"><m3e-icon name="settings"></m3e-icon></m3e-icon-button>
                 <m3e-icon-button :aria-label="tr('移除 MDBX2')" @click="removeProvider(provider)"><m3e-icon name="delete"></m3e-icon></m3e-icon-button>
               </div>
+              <m3e-expansion-panel class="source-note-disclosure">
+                <span slot="header" class="source-note-header"><m3e-icon name="info" aria-hidden="true" /><span>{{ tr('备份与同步说明') }}</span></span>
+                <p class="source-note-body">{{ tr('含外部附件时导出完整备份 ZIP，可在插件中直接打开。Android 暂不支持直接恢复此 ZIP，请保留完整备份。') }}</p>
+              </m3e-expansion-panel>
             </div></m3e-card>
             <m3e-card v-for="provider in webDavProviders" :key="provider.id" variant="filled" class="motion-card source-card" :data-home-provider-id="provider.id" tabindex="-1"><div slot="content" class="stack">
-              <div class="source-title"><span class="source-icon"><m3e-icon name="folder_copy"></m3e-icon></span><div><h2>{{ provider.name }}</h2><p>{{ webDavEndpointLabel(provider) }}</p></div></div>
-              <span class="state" :class="provider.lastError || conflictsFor(provider.id).length ? 'state-attention' : 'state-healthy'">{{ conflictsFor(provider.id).length ? tr('{0} 个冲突', { 0: conflictsFor(provider.id).length }) : provider.lastError ? tr('需要处理') : provider.lastSyncAt ? tr('已同步') : tr('已连接') }}</span>
+              <div class="source-card-head"><div class="source-title"><M3eIconBadge class="source-icon" :tone="providerTone('webdav')" size="44px" icon-size="22px" aria-hidden="true"><m3e-icon name="folder_copy"></m3e-icon></M3eIconBadge><div><h2>{{ provider.name }}</h2><p>{{ webDavEndpointLabel(provider) }}</p></div></div>
+              <span class="state" :class="provider.lastError || conflictsFor(provider.id).length ? 'state-attention' : 'state-healthy'">{{ conflictsFor(provider.id).length ? tr('{0} 个冲突', { 0: conflictsFor(provider.id).length }) : provider.lastError ? tr('需要处理') : provider.lastSyncAt ? tr('已同步') : tr('已连接') }}</span></div>
               <p v-if="provider.lastError" class="form-error">{{ provider.lastError }}</p>
               <p v-if="queueFor(provider.id)" class="supporting">{{ tr('同步队列：{0} 项', { 0: queueFor(provider.id)?.pending ?? 0 }) }}<span v-if="queueFor(provider.id)?.failed">{{ tr('· {0} 项失败 · 已尝试 {1}/5 次', { 0: queueFor(provider.id)?.failed, 1: queueFor(provider.id)?.maxAttempts }) }}</span></p>
-              <div v-for="conflict in conflictsFor(provider.id)" :key="conflict.id" class="provider-conflict"><strong>{{ conflictTitle(conflict) }}</strong><p>{{ conflict.reason }}</p><small>{{ tr('检测于 {0}；敏感字段不在此处显示。', { 0: new Date(conflict.detectedAt).toLocaleString(locale) }) }}</small><div v-if="conflict.local || conflict.remote" class="conflict-actions"><m3e-button v-if="conflict.local" variant="tonal" :disabled="Boolean(webDavBusy)" @click="resolveProviderConflict(conflict, 'keep-local')">{{ tr('保留浏览器版本') }}</m3e-button><m3e-button variant="text" :disabled="Boolean(webDavBusy)" @click="resolveProviderConflict(conflict, 'use-remote')">{{ conflict.remote ? tr('采用 Android 版本') : tr('接受远端删除') }}</m3e-button></div></div>
-              <p class="supporting">{{ provider.lastSyncAt ? tr('上次同步：{0}', { 0: new Date(provider.lastSyncAt).toLocaleString(locale) }) : tr('尚未同步；首次同步会导入最新 Android 快照。') }}</p>
-              <div class="source-actions"><m3e-button v-if="activeSyncProviderId === provider.id" variant="text" @click="cancelProviderSync(provider)"><m3e-icon slot="icon" name="cancel"></m3e-icon>{{ tr('取消同步') }}</m3e-button><m3e-button v-else variant="tonal" :disabled="Boolean(webDavBusy)" @click="syncProvider(provider)"><m3e-icon slot="icon" name="sync"></m3e-icon>{{ queueFor(provider.id)?.failed ? tr('重试同步') : tr('立即同步') }}</m3e-button><m3e-icon-button :aria-label="tr('编辑 WebDAV')" @click="editWebDav(provider)"><m3e-icon name="edit"></m3e-icon></m3e-icon-button><m3e-icon-button :aria-label="tr('移除 WebDAV')" @click="removeProvider(provider)"><m3e-icon name="delete"></m3e-icon></m3e-icon-button></div>
+              <div v-for="conflict in conflictsFor(provider.id)" :key="conflict.id" class="provider-conflict"><strong>{{ conflictTitle(conflict) }}</strong><p>{{ tr(conflict.reason) }}</p><small><time :datetime="conflict.detectedAt">{{ new Date(conflict.detectedAt).toLocaleString(locale) }}</time></small><NativeRecoveryActions v-if="conflict.nativeReview" :conflict="conflict" :busy="Boolean(webDavBusy)" @inspect="inspectNativeDraft(conflict)" @resolve="resolveProviderConflict(conflict, $event)" /><div v-else-if="conflict.local || conflict.remote" class="conflict-actions"><m3e-button v-if="conflict.local" variant="tonal" :disabled="Boolean(webDavBusy)" @click="resolveProviderConflict(conflict, 'keep-local')">{{ tr('保留浏览器版本') }}</m3e-button><m3e-button variant="text" :disabled="Boolean(webDavBusy)" @click="resolveProviderConflict(conflict, 'use-remote')">{{ conflict.remote ? tr('采用 Android 版本') : tr('接受远端删除') }}</m3e-button></div></div>
+              <p v-if="provider.lastSyncAt" class="supporting">{{ tr('上次同步：{0}', { 0: new Date(provider.lastSyncAt).toLocaleString(locale) }) }}</p>
+              <div class="source-actions"><m3e-button v-if="activeSyncProviderId === provider.id" variant="text" @click="cancelProviderSync(provider)"><m3e-icon slot="icon" name="cancel"></m3e-icon>{{ tr('取消同步') }}</m3e-button><m3e-button v-else variant="filled" :disabled="Boolean(webDavBusy)" @click="syncProvider(provider)"><m3e-icon slot="icon" name="sync"></m3e-icon>{{ queueFor(provider.id)?.failed ? tr('重试同步') : tr('立即同步') }}</m3e-button><m3e-icon-button :aria-label="tr('编辑 WebDAV')" @click="editWebDav(provider)"><m3e-icon name="edit"></m3e-icon></m3e-icon-button><m3e-icon-button :aria-label="tr('移除 WebDAV')" @click="removeProvider(provider)"><m3e-icon name="delete"></m3e-icon></m3e-icon-button></div>
             </div></m3e-card>
             <m3e-card v-for="provider in keePassProviders" :key="provider.id" variant="filled" class="motion-card source-card" :data-home-provider-id="provider.id" tabindex="-1"><div slot="content" class="stack" :aria-busy="activeKeePassProviderId === provider.id && Boolean(keePassBusy)">
-              <div class="source-title"><span class="source-icon"><m3e-icon name="key"></m3e-icon></span><div><h2>{{ provider.name }}</h2><p>{{ String(provider.config.sourceMode === 'onedrive' ? provider.config.fileName || 'OneDrive KDBX' : isRemoteKeePass(provider) ? provider.config.remotePath || 'WebDAV KDBX' : provider.config.fileName || tr('请选择 .kdbx 文件')) }}</p></div></div>
-              <span class="state" :class="keePassStateClass(provider)" aria-live="polite">{{ keePassStateLabel(provider) }}</span>
+              <div class="source-card-head"><div class="source-title"><M3eIconBadge class="source-icon" :tone="providerTone(provider.config.sourceMode === 'onedrive' ? 'onedrive' : 'keepass')" size="44px" icon-size="22px" aria-hidden="true"><m3e-icon :name="provider.config.sourceMode === 'onedrive' ? 'cloud' : 'key'"></m3e-icon></M3eIconBadge><div><h2>{{ provider.name }}</h2><p>{{ String(provider.config.sourceMode === 'onedrive' ? provider.config.fileName || 'OneDrive KDBX' : isRemoteKeePass(provider) ? provider.config.remotePath || 'WebDAV KDBX' : provider.config.fileName || tr('请选择 .kdbx 文件')) }}</p></div></div>
+              <span class="state" :class="keePassStateClass(provider)" aria-live="polite">{{ keePassStateLabel(provider) }}</span></div>
 
               <template v-if="isRemoteKeePass(provider)">
                 <KeePassSourceStatus :status="keePassRemoteStatusFor(provider.id)" />
@@ -3208,8 +3499,8 @@ function errorCode(error: unknown): string | undefined {
               </template>
               <p v-else-if="provider.lastError" class="form-error">{{ provider.lastError }}</p>
 
-              <component :is="isRemoteKeePass(provider) ? 'details' : 'div'" class="source-session-details">
-                <summary v-if="isRemoteKeePass(provider)">{{ tr('数据库信息') }}</summary>
+              <details class="source-session-details">
+                <summary>{{ tr('数据库信息') }}</summary>
               <div class="provider-session-summary" :class="{ locked: !keePassSessionFor(provider.id) }">
                 <template v-if="keePassSessionFor(provider.id)">
                   <span><strong>{{ keePassSessionFor(provider.id)?.itemCount }}</strong><small>{{ tr('项目') }}</small></span>
@@ -3220,19 +3511,19 @@ function errorCode(error: unknown): string | undefined {
                 <p v-else><m3e-icon name="lock"></m3e-icon><span>{{ tr('本地文件会话已锁定；需要重新选择文件并解锁。') }}</span></p>
               </div>
               <p class="provider-capability-note"><m3e-icon name="info"></m3e-icon><span>{{ isRemoteKeePass(provider) ? tr('WebDAV 使用本机加密工作副本和精确 ETag 条件写入；并发修改会重组或明确停止，远端文件不会按最后修改时间静默覆盖。') : tr('本机加密副本可在重新解锁后继续编辑；原文件需要导出后自行保存。Twofish KDBX 需先转换为 AES-256。') }}</span></p>
-              </component>
+              </details>
               <ul v-if="keePassSessionFor(provider.id)?.warnings.length" class="provider-warning-list" :aria-label="tr('KeePass 兼容性提示')"><li v-for="warning in keePassSessionFor(provider.id)?.warnings" :key="warning">{{ warning }}</li></ul>
               <p v-if="keePassSessionFor(provider.id)?.skipped.length" class="supporting">{{ tr('有 {0} 个本版本无法解析的条目，已保留在 KDBX 中且不会被改写。', { 0: keePassSessionFor(provider.id)?.skipped.length }) }}</p>
               <div v-if="!isRemoteKeePass(provider) && keePassSessionFor(provider.id)?.dirty" class="provider-dirty-warning" role="status"><m3e-icon name="save"></m3e-icon><div><strong>{{ tr('有尚未导出的 KDBX 修改') }}</strong><p>{{ hasLocalKeePassWorkingCopy(provider.config) ? tr('已保存的修改会在本机加密保留。请导出并自行保存原文件；锁定或重启后仍需文件凭据才能继续。') : tr('修改只在内存中。请立即导出并手动覆盖原文件；锁库、关闭浏览器或后台重启都会丢失未导出的文件改动。') }}</p></div></div>
-              <div v-for="conflict in conflictsFor(provider.id)" :key="conflict.id" class="provider-conflict"><strong>{{ conflictTitle(conflict) }}</strong><p>{{ conflict.reason }}</p><small>{{ tr('检测于 {0}；敏感字段不在此处显示。', { 0: new Date(conflict.detectedAt).toLocaleString(locale) }) }}</small><div v-if="conflict.local || conflict.remote" class="conflict-actions"><m3e-button v-if="conflict.local" variant="tonal" :disabled="Boolean(webDavBusy)" @click="resolveProviderConflict(conflict, 'keep-local')">{{ tr('保留浏览器版本') }}</m3e-button><m3e-button variant="text" :disabled="Boolean(webDavBusy)" @click="resolveProviderConflict(conflict, 'use-remote')">{{ conflict.remote ? tr('采用 KDBX 版本') : tr('接受文件删除') }}</m3e-button></div></div>
+              <div v-for="conflict in conflictsFor(provider.id)" :key="conflict.id" class="provider-conflict"><strong>{{ conflictTitle(conflict) }}</strong><p>{{ tr(conflict.reason) }}</p><small><time :datetime="conflict.detectedAt">{{ new Date(conflict.detectedAt).toLocaleString(locale) }}</time></small><NativeRecoveryActions v-if="conflict.nativeReview" :conflict="conflict" :busy="Boolean(webDavBusy)" @inspect="inspectNativeDraft(conflict)" @resolve="resolveProviderConflict(conflict, $event)" /><div v-else-if="conflict.local || conflict.remote" class="conflict-actions"><m3e-button v-if="conflict.local" variant="tonal" :disabled="Boolean(webDavBusy)" @click="resolveProviderConflict(conflict, 'keep-local')">{{ tr('保留浏览器版本') }}</m3e-button><m3e-button variant="text" :disabled="Boolean(webDavBusy)" @click="resolveProviderConflict(conflict, 'use-remote')">{{ conflict.remote ? tr('采用 KDBX 版本') : tr('接受文件删除') }}</m3e-button></div></div>
 
               <p v-if="queueFor(provider.id)" class="supporting">{{ tr('同步队列：{0} 项', { 0: queueFor(provider.id)?.pending ?? 0 }) }}<span v-if="queueFor(provider.id)?.recovering">{{ tr('· {0} 项正在恢复远端结果', { 0: queueFor(provider.id)?.recovering }) }}</span><span v-if="queueFor(provider.id)?.failed">{{ tr('· {0} 项失败 · 已尝试 {1}/5 次', { 0: queueFor(provider.id)?.failed, 1: queueFor(provider.id)?.maxAttempts }) }}</span></p>
               <div class="source-actions">
                 <m3e-button v-if="activeSyncProviderId === provider.id" variant="text" @click="cancelProviderSync(provider)"><m3e-icon slot="icon" name="cancel"></m3e-icon>{{ tr('取消同步') }}</m3e-button>
                 <m3e-button v-else-if="isRemoteKeePass(provider) && keePassRemoteStatusFor(provider.id)?.sessionState === 'restorable'" variant="filled" :disabled="Boolean(keePassBusy) || Boolean(webDavBusy)" @click="restoreKeePassRemoteSession(provider)"><m3e-icon slot="icon" name="restore"></m3e-icon>{{ activeKeePassProviderId === provider.id && keePassBusy === 'restore' ? tr('恢复中…') : tr('恢复本机会话') }}</m3e-button>
-                <m3e-button v-else variant="tonal" :disabled="!keePassSessionFor(provider.id) || Boolean(keePassBusy) || Boolean(webDavBusy)" @click="syncProvider(provider)"><m3e-icon slot="icon" name="sync"></m3e-icon>{{ queueFor(provider.id)?.failed ? tr('重试同步') : tr('立即同步') }}</m3e-button>
-                <m3e-button v-if="keePassSessionFor(provider.id)" variant="tonal" :disabled="Boolean(keePassBusy)" @click="openKeePassGroups(provider)"><m3e-icon slot="icon" name="folder_managed"></m3e-icon>{{ tr('管理分组') }}</m3e-button>
-                <m3e-button variant="tonal" :disabled="Boolean(keePassBusy)" @click="openMdbx2BatchTransfer(provider)"><m3e-icon slot="icon" name="drive_file_move"></m3e-icon>{{ tr('批量传输') }}</m3e-button>
+                <m3e-button v-else variant="filled" :disabled="!keePassSessionFor(provider.id) || Boolean(keePassBusy) || Boolean(webDavBusy)" @click="syncProvider(provider)"><m3e-icon slot="icon" name="sync"></m3e-icon>{{ queueFor(provider.id)?.failed ? tr('重试同步') : tr('立即同步') }}</m3e-button>
+                <m3e-button v-if="keePassSessionFor(provider.id)" variant="text" :disabled="Boolean(keePassBusy)" @click="openKeePassGroups(provider)"><m3e-icon slot="icon" name="folder_managed"></m3e-icon>{{ tr('管理分组') }}</m3e-button>
+                <m3e-button variant="text" :disabled="Boolean(keePassBusy)" @click="openMdbx2BatchTransfer(provider)"><m3e-icon slot="icon" name="drive_file_move"></m3e-icon>{{ tr('批量传输') }}</m3e-button>
                 <m3e-button v-if="keePassSessionFor(provider.id)" :variant="!isRemoteKeePass(provider) && keePassSessionFor(provider.id)?.dirty ? 'filled' : 'text'" :disabled="Boolean(keePassBusy)" @click="exportKeePass(provider)"><m3e-icon slot="icon" name="download"></m3e-icon>{{ activeKeePassProviderId === provider.id && keePassBusy === 'export' ? tr('导出中…') : isRemoteKeePass(provider) ? tr('导出备份副本') : tr('导出 KDBX') }}</m3e-button>
                 <m3e-button v-if="keePassSessionFor(provider.id)" variant="text" :disabled="Boolean(keePassBusy)" @click="lockKeePass(provider)"><m3e-icon slot="icon" name="lock"></m3e-icon>{{ activeKeePassProviderId === provider.id && keePassBusy === 'lock' ? tr('锁定中…') : tr('锁定') }}</m3e-button>
                 <m3e-icon-button :aria-label="tr('管理 KeePass')" @click="openKeePassDialog(provider)"><m3e-icon name="settings"></m3e-icon></m3e-icon-button>
@@ -3259,106 +3550,254 @@ function errorCode(error: unknown): string | undefined {
               @logout="logoutBitwarden"
               @remove="removeProvider"
             />
-            <m3e-card variant="filled" class="motion-card source-card" data-home-provider-id="local" tabindex="-1"><div slot="content" class="stack"><div class="source-title"><span class="source-icon"><m3e-icon name="database"></m3e-icon></span><div><h2>{{ tr('Monica 本地库') }}</h2><p>{{ tr('加密 IndexedDB 信封') }}</p></div></div><p class="supporting">{{ externalProviders.length ? tr('可与外部密码源并存。') : tr('当前唯一的密码源。') }}</p><span class="state state-healthy">{{ tr('已连接') }}</span><div class="source-actions"><m3e-button variant="tonal" @click="openMdbx2BatchTransfer()"><m3e-icon slot="icon" name="drive_file_move" />{{ tr('批量传输') }}</m3e-button><m3e-button variant="text" :disabled="diagnosticBusy" @click="exportProviderDiagnostics"><m3e-icon slot="icon" name="download"></m3e-icon>{{ diagnosticBusy ? tr('正在导出…') : tr('导出脱敏诊断') }}</m3e-button></div></div></m3e-card>
-          </div>
+            <m3e-card variant="filled" class="motion-card source-card" data-home-provider-id="local" tabindex="-1"><div slot="content" class="stack"><div class="source-card-head"><div class="source-title"><M3eIconBadge class="source-icon" :tone="providerTone('local')" size="44px" icon-size="22px" aria-hidden="true"><m3e-icon name="database"></m3e-icon></M3eIconBadge><div><h2>{{ tr('Monica 本地库') }}</h2><p>{{ tr('仅保存在此浏览器，内容已加密。') }}</p></div></div><span class="state state-healthy">{{ tr('已连接') }}</span></div><div class="source-actions"><m3e-button variant="tonal" @click="openMdbx2BatchTransfer()"><m3e-icon slot="icon" name="drive_file_move" aria-hidden="true" />{{ tr('批量传输') }}</m3e-button><m3e-button variant="text" :disabled="diagnosticBusy" @click="exportProviderDiagnostics"><m3e-icon slot="icon" name="download" aria-hidden="true"></m3e-icon>{{ diagnosticBusy ? tr('正在导出…') : tr('导出脱敏诊断') }}</m3e-button></div></div></m3e-card>
+            </div>
+          </section>
+
+          <section class="provider-connection-group" aria-labelledby="provider-connect-title">
+            <h2 id="provider-connect-title">{{ tr('添加密码源') }}</h2>
+            <GroupedSettingsList class="provider-connect-grid" :aria-label="tr('添加密码源')">
+              <button class="settings-nav-entry connect-source connect-source-card" type="button" @click="openMdbx2Dialog()">
+                <M3eIconBadge class="settings-nav-icon connect-icon" :tone="providerTone('mdbx2')" size="42px" icon-size="22px" aria-hidden="true"><m3e-icon name="database" /></M3eIconBadge>
+                <span class="settings-nav-copy"><strong>{{ tr('连接 MDBX2 保险库') }}</strong><small>{{ tr('直接新建、导入备份或从 WebDAV 加入，无需安装组件') }}</small></span>
+                <m3e-icon class="settings-nav-chevron" name="chevron_right" aria-hidden="true" />
+              </button>
+              <button class="settings-nav-entry connect-source connect-source-card" type="button" @click="newWebDav">
+                <M3eIconBadge class="settings-nav-icon connect-icon" :tone="providerTone('webdav')" size="42px" icon-size="22px" aria-hidden="true"><m3e-icon name="folder_copy" /></M3eIconBadge>
+                <span class="settings-nav-copy"><strong>{{ tr('连接 Monica Android WebDAV') }}</strong><small>{{ tr('读取并无损写回 Monica_Backups 快照') }}</small></span>
+                <m3e-icon class="settings-nav-chevron" name="chevron_right" aria-hidden="true" />
+              </button>
+              <button class="settings-nav-entry connect-source connect-source-card" type="button" @click="openOneDriveDialog()">
+                <M3eIconBadge class="settings-nav-icon connect-icon" :tone="providerTone('onedrive')" size="42px" icon-size="22px" aria-hidden="true"><m3e-icon name="cloud" /></M3eIconBadge>
+                <span class="settings-nav-copy"><strong>{{ tr('连接 OneDrive') }}</strong><small>{{ tr('登录 Microsoft 并同步 KDBX 数据库') }}</small></span>
+                <m3e-icon class="settings-nav-chevron" name="chevron_right" aria-hidden="true" />
+              </button>
+              <button class="settings-nav-entry connect-source connect-source-card" type="button" @click="openKeePassDialog()">
+                <M3eIconBadge class="settings-nav-icon connect-icon" :tone="providerTone('keepass')" size="42px" icon-size="22px" aria-hidden="true"><m3e-icon name="key" /></M3eIconBadge>
+                <span class="settings-nav-copy"><strong>{{ tr('连接 KeePass') }}</strong><small>{{ tr('打开本地 KDBX 或连接 WebDAV 文件') }}</small></span>
+                <m3e-icon class="settings-nav-chevron" name="chevron_right" aria-hidden="true" />
+              </button>
+              <button class="settings-nav-entry connect-source connect-source-card" type="button" @click="openBitwarden()">
+                <M3eIconBadge class="settings-nav-icon connect-icon" :tone="providerTone('bitwarden')" size="42px" icon-size="22px" aria-hidden="true"><m3e-icon name="shield" /></M3eIconBadge>
+                <span class="settings-nav-copy"><strong>{{ tr('连接 Bitwarden') }}</strong><small>{{ tr('官方 US/EU 或标准自托管服务') }}</small></span>
+                <m3e-icon class="settings-nav-chevron" name="chevron_right" aria-hidden="true" />
+              </button>
+            </GroupedSettingsList>
+          </section>
         </section>
 
         <SettingsNavigation v-else v-model="settingsPage" :entries="settingsEntries" :groups="settingsGroups" :busy="settingsChildBusy || Boolean(securityBusy) || Boolean(windowsHelloBusy && windowsHelloBusy !== 'status')">
           <template #home-general>
-            <div class="settings-control"><span class="settings-control-icon"><m3e-icon name="language" aria-hidden="true" /></span><LanguagePicker :label="tr('界面语言')" /></div>
-            <div class="settings-control"><span class="settings-control-icon"><m3e-icon name="palette" aria-hidden="true" /></span><DisplayModePicker /></div>
-            <div class="settings-control"><span class="settings-control-icon"><m3e-icon name="terminal" aria-hidden="true" /></span><CliIntegrationSettings :enabled="cliIntegrationEnabled" :ready="cliIntegrationReady" :saving="cliIntegrationSaving" :error="cliIntegrationError" @toggle="toggleCliIntegration" /></div>
+            <div class="settings-control"><M3eIconBadge class="settings-control-icon" :tone="settingsEntryTone('language')" size="42px" icon-size="22px" aria-hidden="true"><m3e-icon name="language" /></M3eIconBadge><LanguagePicker :label="tr('界面语言')" /></div>
+            <div class="settings-control"><M3eIconBadge class="settings-control-icon" :tone="settingsEntryTone('display-mode')" size="42px" icon-size="22px" aria-hidden="true"><m3e-icon name="palette" /></M3eIconBadge><DisplayModePicker /></div>
           </template>
           <template #home-filling>
-            <div class="settings-control"><span class="settings-control-icon"><m3e-icon name="sync" aria-hidden="true" /></span><AutomaticSyncSettings /></div>
-            <div class="settings-control"><span class="settings-control-icon"><m3e-icon name="edit" aria-hidden="true" /></span><InlineAutofillSettings /></div>
+            <div class="settings-control"><M3eIconBadge class="settings-control-icon" :tone="settingsEntryTone('auto-sync')" size="42px" icon-size="22px" aria-hidden="true"><m3e-icon name="sync" /></M3eIconBadge><AutomaticSyncSettings /></div>
+            <div class="settings-control"><M3eIconBadge class="settings-control-icon" :tone="settingsEntryTone('inline-autofill')" size="42px" icon-size="22px" aria-hidden="true"><m3e-icon name="edit" /></M3eIconBadge><InlineAutofillSettings /></div>
+            <div class="settings-control"><M3eIconBadge class="settings-control-icon" :tone="settingsEntryTone('passkey-prf')" size="42px" icon-size="22px" aria-hidden="true"><m3e-icon name="passkey" /></M3eIconBadge><PasskeyPrfSettings /></div>
           </template>
           <template #appearance><AppearancePanel /></template>
           <template #diagnostics><RuntimeDiagnostics /></template>
           <template #updates><ExtensionUpdates /></template>
-          <template #wifi-sync><NearbySyncSettings /></template>
+          <template #wifi-sync>
+            <section v-if="firstRunWifi" class="stack" data-first-run-wifi>
+              <p>{{ tr('本地密码库已就绪。此引导仅接收，不会自动发送本机项目；可稍后在设置与备份中继续。') }}</p>
+              <m3e-button variant="text" @click="finishWifiImport()">{{ tr('稍后处理') }}</m3e-button>
+              <m3e-button variant="text" @click="finishWifiImport(true)">{{ tr('导入与导出') }}</m3e-button>
+            </section>
+            <NearbySyncSettings :receive-only="firstRunWifi" />
+          </template>
           <template #transfer><ImportExportSettings :items="vaultItems" :mode="protectionMode" :hello-available="Boolean(windowsHelloStatus?.unlockAvailable)" @imported="refreshItems" @busy="settingsChildBusy = $event" @backup="settingsPage = 'backup'" @mdbx="openMdbx2Dialog(undefined, 'local')" /></template>
           <template #exclusions><AutofillSitePolicyPage @close="settingsPage = 'home'" @saved="refreshAutofillSitePolicy" @busy="settingsChildBusy = $event" /></template>
-          <template #protection><section class="settings-content" aria-labelledby="settings-protection-heading"><h2 id="settings-protection-heading">{{ tr('更改保护方式') }}</h2><p class="settings-safety-note">{{ tr('建议使用长而独立的主密码；设备密钥模式依赖浏览器与操作系统保护。') }}</p>
-                <SettingsPasswordField v-model="passwordChange.currentPassword" :label="tr('当前主密码（设备密钥模式留空）')" autocomplete="current-password" />
-                <SettingsPasswordField v-model="passwordChange.newPassword" :label="tr('新主密码（可选）')" :minlength="passwordChange.newPassword ? MIN_MASTER_PASSWORD_LENGTH : undefined" autocomplete="new-password" />
-                <SettingsPasswordField v-model="passwordChange.confirmation" :label="tr('确认新主密码')" :minlength="passwordChange.confirmation ? MIN_MASTER_PASSWORD_LENGTH : undefined" autocomplete="new-password" />
-                <m3e-button variant="filled" :disabled="Boolean(securityBusy)" @click="changeMasterPassword">{{ securityBusy === 'password' ? tr('正在重新加密…') : tr('更改主密码') }}</m3e-button>
-                <p v-if="securityError" class="form-error" role="alert">{{ securityError }}</p></section>
-<section class="settings-content"><AutoLockSettings @busy="settingsChildBusy = $event" /></section>
-<section class="settings-content"><ClipboardSettings /></section>
-<section class="settings-content windows-hello-card" aria-labelledby="settings-hello-heading"><h2 id="settings-hello-heading">Windows Hello</h2><p class="supporting">{{ tr('使用 Windows Hello 保护设备密钥；私钥不离开本机。') }}</p>
-            <div v-if="windowsHelloStatus" class="hello-status-grid" aria-live="polite"><span><strong>{{ windowsHelloStatus.native.available ? tr('设备可用') : tr('设备不可用') }}</strong><small>{{ tr('平台验证器') }}</small></span><span><strong>{{ windowsHelloStatus.vaultEnrolled ? windowsHelloStatus.bindingConsistent ? tr('已注册') : tr('绑定异常') : tr('未注册') }}</strong><small>{{ tr('当前密码库') }}</small></span><span><strong>{{ windowsHelloStatus.protectionMode === 'device-key' ? tr('设备密钥') : windowsHelloStatus.protectionMode === 'master-password' ? tr('主密码') : tr('未知') }}</strong><small>{{ tr('保护方式') }}</small></span></div>
-            <p v-if="windowsHelloStatus && !windowsHelloStatus.native.available" class="supporting">{{ tr('Windows Hello Host 或平台验证器当前不可用。') }}</p>
-            <p v-else-if="windowsHelloStatus?.protectionMode === 'master-password'" class="supporting">{{ tr('当前使用主密码保护。转换为设备密钥后才能使用 Windows Hello 免输入解锁。') }}</p>
-            <p v-else-if="windowsHelloStatus?.vaultEnrolled && !windowsHelloStatus.bindingConsistent" class="supporting">{{ tr('加密密码库记录与 Native Host 本机凭据不一致。当前保持锁定；撤销失效绑定后可重新注册。') }}</p>
-            <p v-else-if="windowsHelloStatus?.vaultEnrolled" class="supporting">{{ tr('每次自动锁定后需要重新完成系统验证；取消、超时和 Native Host 异常均保持锁定。') }}</p>
-            <p v-else class="supporting">{{ tr('解锁密码库后即可注册本机凭据。') }}</p>
-            <div class="source-actions"><m3e-button v-if="!windowsHelloStatus?.vaultEnrolled" variant="filled" :aria-label="tr('注册 Windows Hello 本机凭据')" :disabled="Boolean(windowsHelloBusy) || windowsHelloStatus?.protectionMode !== 'device-key' || !windowsHelloStatus?.native.available" @click="enrollWindowsHello"><m3e-icon slot="icon" name="fingerprint"></m3e-icon>{{ windowsHelloBusy === 'enroll' ? tr('正在注册…') : tr('注册本机凭据') }}</m3e-button><m3e-button v-else variant="text" :disabled="Boolean(windowsHelloBusy)" @click="revokeWindowsHello"><m3e-icon slot="icon" name="delete"></m3e-icon>{{ windowsHelloBusy === 'revoke' ? tr('正在撤销…') : tr('撤销本机绑定') }}</m3e-button><m3e-button variant="text" :disabled="Boolean(windowsHelloBusy)" @click="refreshWindowsHelloStatus"><m3e-icon slot="icon" name="refresh"></m3e-icon>{{ tr('刷新状态') }}</m3e-button></div>
-            <p v-if="windowsHelloError" class="form-error" role="alert">{{ windowsHelloError }}</p></section></template>
-          <template #backup><section class="settings-content" aria-labelledby="settings-backup-heading"><h2 id="settings-backup-heading">{{ tr('加密整库备份') }}</h2><p class="supporting">{{ tr('使用独立密码加密备份。') }}</p>
-            <m3e-button variant="tonal" :aria-label="tr('导出加密整库备份')" :disabled="Boolean(securityBusy)" @click="openExportBackupDialog"><m3e-icon slot="icon" name="encrypted"></m3e-icon>{{ securityBusy === 'export' ? tr('正在导出…') : tr('导出备份') }}</m3e-button>
-            <label class="file-action"><m3e-icon name="upload"></m3e-icon><span>{{ tr('选择加密整库备份') }}</span><input type="file" accept="application/json,.json" @change="selectEncryptedBackup" /></label>
-            <template v-if="selectedEncryptedBackup">
-              <p class="supporting">{{ tr('已选择：{0}', { 0: selectedEncryptedBackupName }) }}</p>
-              <SettingsPasswordField v-model="restoreForm.backupPassword" :label="tr('备份密码')" autocomplete="current-password" />
-              <SettingsPasswordField v-model="restoreForm.currentPassword" :label="tr('恢复前的当前主密码')" autocomplete="current-password" :hint="restoreCurrentPasswordHint" />
-              <m3e-button variant="filled" :disabled="Boolean(securityBusy)" @click="restoreEncryptedVault">{{ securityBusy === 'restore' ? tr('正在验证并恢复…') : tr('验证并替换当前密码库') }}</m3e-button>
-            </template><p v-if="securityError" class="form-error" role="alert">{{ securityError }}</p></section>
-<VaultStoragePanel @export-recovery="exportRecoveryCopy" />
-</template>
+          <template #protection>
+            <ProtectionModeCard
+              v-model:current-password="passwordChange.currentPassword"
+              v-model:new-password="passwordChange.newPassword"
+              v-model:confirmation="passwordChange.confirmation"
+              :mode="windowsHelloProtectionMode"
+              :min-length="MIN_MASTER_PASSWORD_LENGTH"
+              :busy="Boolean(securityBusy)"
+              :saving="securityBusy === 'password'"
+              :error="securityError"
+              @submit="changeMasterPassword"
+              @dismiss="securityError = ''"
+            />
+            <AutoLockSettings @busy="settingsChildBusy = $event" />
+            <ClipboardSettings />
+            <WindowsHelloCard
+              :status="windowsHelloStatus"
+              :busy="windowsHelloBusy"
+              :error="windowsHelloError"
+              @enroll="enrollWindowsHello"
+              @revoke="revokeWindowsHello"
+              @refresh="refreshWindowsHelloStatus"
+            />
+          </template>
+          <template #backup>
+            <section class="settings-content backup-settings-card" aria-labelledby="unified-backup-heading">
+              <div class="backup-primary-row">
+                <div class="backup-card-copy">
+                  <h2 id="unified-backup-heading">{{ tr('统一加密备份') }}</h2>
+                </div>
+                <div class="backup-entry-actions">
+                  <m3e-button variant="filled" type="button" @click="unifiedBackupIntent = 'create'"><m3e-icon slot="icon" name="backup" aria-hidden="true" />{{ tr('创建加密备份') }}</m3e-button>
+                  <m3e-button variant="tonal" type="button" @click="unifiedBackupIntent = 'restore'"><m3e-icon slot="icon" name="restore" aria-hidden="true" />{{ tr('从备份恢复') }}</m3e-button>
+                </div>
+              </div>
+              <details class="legacy-backup-options backup-legacy-disclosure">
+                <summary><m3e-icon class="backup-disclosure-icon" name="restore_page" aria-hidden="true" /><span>{{ tr('其他备份格式与本机恢复') }}</span><m3e-icon class="backup-disclosure-chevron" name="expand_more" aria-hidden="true" /></summary>
+                <div class="backup-legacy-body">
+                  <section class="settings-content" aria-labelledby="settings-backup-heading"><h2 id="settings-backup-heading">{{ tr('加密整库备份') }}</h2><p class="supporting">{{ tr('使用独立密码加密备份。') }}</p>
+                    <div class="source-actions">
+                      <m3e-button variant="tonal" :aria-label="tr('导出加密整库备份')" :disabled="Boolean(securityBusy)" @click="openExportBackupDialog"><m3e-icon slot="icon" name="encrypted" aria-hidden="true"></m3e-icon>{{ securityBusy === 'export' ? tr('正在导出…') : tr('导出备份') }}</m3e-button>
+                      <label class="file-action"><m3e-icon name="upload" aria-hidden="true"></m3e-icon><span>{{ tr('选择加密整库备份') }}</span><input type="file" accept="application/json,.json" @change="selectEncryptedBackup" /></label>
+                    </div>
+                    <template v-if="selectedEncryptedBackup">
+                      <p class="supporting">{{ tr('已选择：{0}', { 0: selectedEncryptedBackupName }) }}</p>
+                      <SettingsPasswordField v-model="restoreForm.backupPassword" :label="tr('备份密码')" autocomplete="current-password" />
+                      <SettingsPasswordField v-model="restoreForm.currentPassword" :label="tr('恢复前的当前主密码')" autocomplete="current-password" :hint="restoreCurrentPasswordHint" />
+                      <m3e-button variant="filled" :disabled="Boolean(securityBusy)" @click="restoreEncryptedVault">{{ securityBusy === 'restore' ? tr('正在验证并恢复…') : tr('验证并替换当前密码库') }}</m3e-button>
+                    </template><p v-if="securityError" class="form-error" role="alert">{{ securityError }}</p></section>
+                  <VaultStoragePanel @export-recovery="exportRecoveryCopy" />
+                </div>
+              </details>
+            </section>
+          </template>
         </SettingsNavigation>
         <ListPagination :page="listPagination.page.value" :total="listTotal" target="main-content" @change="listPagination.change" />
         </div>
         <ItemSelectionToolbar v-if="selectionAvailable && selectingItems" :count="selectedItemIds.size" :busy="selectionBusy" :all-on-page="allSelectionPageItems" :inert="mobileNavOpen || hasOpenDialog" @page="selectCurrentPage" @exit="exitItemSelection" @favorite="mutateSelection('favorite')" @unfavorite="mutateSelection('unfavorite')" @transfer="transferSelection" @trash="requestSelectionTrash" />
       </main>
       <m3e-nav-bar v-show="!selectingItems" class="portrait-navigation" mode="compact" :aria-label="tr('主导航')" :inert="mobileNavOpen || hasOpenDialog" :aria-hidden="mobileNavOpen || hasOpenDialog ? true : undefined" @beforeinput.prevent>
-        <m3e-nav-item :selected.prop="activeSection === 'passwords'" @click="navigate('passwords')"><m3e-icon slot="icon" name="password" /><span class="portrait-navigation-label">{{ tr('登录项') }}</span></m3e-nav-item>
-        <m3e-nav-item :selected.prop="activeSection === 'totp'" @click="navigate('totp')"><m3e-icon slot="icon" name="timer" /><span class="portrait-navigation-label">{{ tr('动态验证码') }}</span></m3e-nav-item>
-        <m3e-nav-item :selected.prop="activeSection === 'wallet'" @click="navigate('wallet')"><m3e-icon slot="icon" name="wallet" /><span class="portrait-navigation-label">{{ tr('钱包与身份') }}</span></m3e-nav-item>
+        <m3e-nav-item :selected.prop="activeSection === 'passwords'" :aria-label="tr('登录项')" @click="navigate('passwords')"><m3e-icon slot="icon" name="password" /><span class="portrait-navigation-label">{{ tr('登录项') }}</span></m3e-nav-item>
+        <m3e-nav-item :selected.prop="activeSection === 'totp'" :aria-label="tr('动态验证码')" @click="navigate('totp')"><m3e-icon slot="icon" name="timer" /><span class="portrait-navigation-label">{{ tr('动态码') }}</span></m3e-nav-item>
+        <m3e-nav-item :selected.prop="activeSection === 'wallet'" :aria-label="tr('钱包与身份')" @click="navigate('wallet')"><m3e-icon slot="icon" name="wallet" /><span class="portrait-navigation-label">{{ tr('钱包') }}</span></m3e-nav-item>
         <m3e-nav-item class="portrait-navigation-more" :selected.prop="!['passwords', 'totp', 'wallet'].includes(activeSection)" :aria-label="tr('更多')" aria-controls="primary-navigation" :aria-expanded="mobileNavOpen" @click="openNavigation"><m3e-icon slot="icon" name="menu" /><span class="portrait-navigation-label">{{ tr('更多') }}</span></m3e-nav-item>
       </m3e-nav-bar>
     </div>
 
     <Transition name="dialog" mode="out-in" :css="lifecycle === 'unlocked'" @after-enter="focusActiveDialog" @after-leave="restoreDialogFocus">
-    <m3e-dialog v-if="pendingSelectionTrash" v-material-dialog open class="material-dialog" :disableClose.prop="selectionBusy" :dismissible="!selectionBusy" :close-label="tr('关闭')" @closed.self="pendingSelectionTrash = undefined">
-      <h2 slot="header">{{ tr('移到回收站') }}</h2>
-      <p>{{ tr('已选择 {0} 个项目，共 {1} 条记录。', {0: pendingSelectionTrash.anchorIds.length, 1: Object.keys(pendingSelectionTrash.expected).length}) }}</p>
-      <p>{{ tr('密码项目会包含组内全部密码；其他密码源的删除会进入同步队列。') }}</p>
-      <p>{{ tr('本次只移到回收站，可在回收站中恢复。') }}</p>
+    <m3e-dialog v-if="pendingSelectionTrash" v-material-dialog open class="material-dialog bulk-trash-dialog" :disableClose.prop="selectionBusy" :dismissible="!selectionBusy" :close-label="tr('关闭')" @closed.self="pendingSelectionTrash = undefined">
+      <div slot="header" class="embedded-dialog-heading">
+        <M3eIconBadge tone="error" size="42px" icon-size="22px" :animate-on-hover="false" aria-hidden="true"><m3e-icon name="delete" /></M3eIconBadge>
+        <h2>{{ tr('移到回收站') }}</h2>
+      </div>
+      <div class="bulk-trash-body">
+        <p class="bulk-trash-summary">{{ tr('已选择 {0} 个项目，共 {1} 条记录。', {0: pendingSelectionTrash.anchorIds.length, 1: Object.keys(pendingSelectionTrash.expected).length}) }}</p>
+        <div class="bulk-trash-notes">
+          <p><m3e-icon name="info" aria-hidden="true" /><span>{{ tr('密码项目会包含组内全部密码；其他密码源的删除会进入同步队列。') }}</span></p>
+          <p><m3e-icon name="restore_from_trash" aria-hidden="true" /><span>{{ tr('本次只移到回收站，可在回收站中恢复。') }}</span></p>
+        </div>
+      </div>
       <m3e-button slot="actions" variant="text" :disabled="selectionBusy" autofocus @click="pendingSelectionTrash = undefined">{{ tr('取消') }}</m3e-button>
-      <m3e-button slot="actions" variant="filled" :disabled="selectionBusy" @click="mutateSelection('trash')">{{ tr('确认移到回收站') }}</m3e-button>
+      <m3e-button slot="actions" variant="filled" class="bulk-trash-confirm" :disabled="selectionBusy" @click="mutateSelection('trash')">{{ tr('确认移到回收站') }}</m3e-button>
     </m3e-dialog>
     <CreateItemDialog v-else-if="createDialogOpen" @cancel="createDialogOpen = false" @select="selectCreateType" />
     <ApiTokenEditor v-else-if="apiTokenEditorOpen" :initial-draft="apiTokenCreateDraft" @switch-type="switchCredentialCreate" :item="apiTokenEditorItem" :providers="providers" :save-item="saveVaultItem" @cancel="apiTokenEditorOpen = false; apiTokenEditorItem = undefined" />
 
     <SteamAccountDialog v-else-if="selectedSteamItem" :key="selectedSteamItem.id" :item="selectedSteamItem" @close="steamAccountId = undefined" @details="showSteamItemDetails" />
 
-    <VaultItemDetail v-else-if="vaultDetailItem" :key="vaultDetailItem.id" :item="vaultDetailItem" :items="[...vaultItems, ...archivedItems]" :providers="providers" :consume-otp="advanceHotpItem" :delete-history="deletePasswordHistory" @close="vaultDetailItem = undefined" @edit="editFromDetail" @open="openVaultDetail" @detach="requestPasswordDetach" />
+    <VaultItemDetail v-else-if="nativeReviewDraftItem" :key="'draft:' + nativeReviewDraftItem.id" :item="nativeReviewDraftItem" :items="nativeReviewDraft" :providers="providers" :consume-otp="refuseDraftOtp" draft read-only @close="closeNativeDraft" @open="nativeReviewDraftItem = $event">
+      <template #notice><section class="detail-section" data-native-draft><h3>{{ tr('保留草稿（只读）') }}</h3><p>{{ tr('此处显示原草稿，不代表已完整保存。附件请从当前数据库项目查看。') }}</p><div class="conflict-actions"><m3e-button v-for="item in nativeReviewDraft" :key="item.id" variant="text" @click="nativeReviewDraftItem = item">{{ item.title }}</m3e-button></div></section></template>
+    </VaultItemDetail>
 
-    <VaultItemEditor v-else-if="vaultEditorOpen" :item="vaultEditorItem" :initial-kind="vaultEditorKind" :initial-wallet-template="vaultEditorTemplate" :providers="providers" :save-item="saveVaultItem" @cancel="vaultEditorOpen = false" />
+    <VaultItemDetail v-else-if="vaultDetailItem" :key="vaultDetailItem.id" side-sheet :item="vaultDetailItem" :items="[...vaultItems, ...archivedItems]" :providers="providers" :consume-otp="advanceHotpItem" :delete-history="deletePasswordHistory" @close="vaultDetailItem = undefined" @edit="editFromDetail" @open="openVaultDetail" @detach="requestPasswordDetach" />
+
+    <VaultItemEditor v-else-if="vaultEditorOpen" side-sheet :item="vaultEditorItem" :initial-kind="vaultEditorKind" :initial-wallet-template="vaultEditorTemplate" :providers="providers" :save-item="saveVaultItem" @cancel="vaultEditorOpen = false" />
 
 
-      <m3e-dialog v-material-dialog v-else-if="editorOpen" open class="material-dialog material-editor-dialog" :disableClose.prop="credentialSaving" :dismissible="!credentialSaving" :close-label="tr('关闭')" @closed.self="editorOpen = false">
-<h2 slot="header" :id="editingId ? 'editor-title-edit' : 'editor-title-new'">{{ editingId ? tr('编辑{0}', { 0: loginEditorTypeLabel }) : tr('添加{0}', { 0: loginEditorTypeLabel }) }}</h2>
+      <m3e-dialog v-material-dialog v-else-if="editorOpen" open class="material-dialog material-editor-dialog workspace-sheet" :disableClose.prop="credentialSaving" :dismissible="!credentialSaving" :close-label="tr('关闭')" @closing.self="requestLoginClose" @closed.self="editorOpen = false">
+<div slot="header" class="editor-dialog-heading editor-dialog-heading--desktop">
+  <h2 :id="editingId ? 'editor-title-edit' : 'editor-title-new'">{{ editingId ? tr('编辑{0}', { 0: loginEditorTypeLabel }) : tr('添加{0}', { 0: loginEditorTypeLabel }) }}</h2>
+  <div v-if="!removalReview && !removalRequest" class="editor-header-controls">
+    <EditorHeaderTypeMenu :value="form.loginType" :options="loginHeaderTypeOptions" :control-label="editingId ? tr('登录方式') : tr('项目类型')" :disabled="credentialSaving" @select="selectLoginHeaderType" />
+    <m3e-icon-button class="editor-favorite-btn" :class="{ 'is-favorite': form.favorite }" type="button" toggle :selected.prop="form.favorite" :disabled="credentialSaving" :aria-label="form.favorite ? tr('取消收藏') : tr('收藏并优先显示')" @beforeinput.prevent @click="form.favorite = !form.favorite"><m3e-icon name="favorite" /></m3e-icon-button>
+  </div>
+</div>
 <form id="login-item-form" class="material-editor-form editor-form editor-with-actions" @submit.prevent="submitCredential">
             <div v-if="removalReview || removalRequest" class="project-removal-review" data-removal-review>
-              <h3 data-removal-review-title tabindex="-1">{{ tr('确认移除密码') }}</h3>
-              <ul><li v-for="row in removalSelection" :key="row.passwordId"><m3e-icon name="key" /><span>{{ removalLabel(row) }}</span></li></ul>
-              <p>{{ tr('保留 {0} 个密码', {0: form.groupMembers.length + 1 - removalSelection.length}) }}</p>
-              <p>{{ tr('备注、共享内容与附件会保留。') }}</p>
-              <p v-if="providers.some(p => p.id === form.providerId && p.kind === 'bitwarden')">{{ tr('原密码中的 Passkey 会先保留为同一账号下的独立项目，再移除密码。') }}</p>
-              <p>{{ tr('保存后会同步到此项目的密码库。') }}</p>
-              <p v-if="removalRequest" role="status">{{ tr('这次保存已提交。重试会核对同一次操作，请勿重复新建移除。') }}</p>
-              <m3e-button v-if="removalRequest" variant="text" type="button" :disabled="credentialSaving" @click="showPendingRemovals">{{ tr('查看待处理操作') }}</m3e-button>
+              <div class="removal-review-head">
+                <M3eIconBadge tone="error" size="40px" icon-size="20px" :animate-on-hover="false" aria-hidden="true"><m3e-icon name="delete" /></M3eIconBadge>
+                <h3 data-removal-review-title tabindex="-1">{{ tr('确认移除密码') }}</h3>
+              </div>
+              <ul class="removal-review-list"><li v-for="row in removalSelection" :key="row.passwordId"><m3e-icon name="key" aria-hidden="true" /><span>{{ removalLabel(row) }}</span></li></ul>
+              <div class="removal-review-facts">
+                <p><strong>{{ tr('保留 {0} 个密码', {0: form.groupMembers.length + 1 - removalSelection.length}) }}</strong></p>
+                <p>{{ tr('备注、共享内容与附件会保留。') }}</p>
+                <p v-if="providers.some(p => p.id === form.providerId && p.kind === 'bitwarden')">{{ tr('原密码中的 Passkey 会先保留为同一账号下的独立项目，再移除密码。') }}</p>
+                <p>{{ tr('保存后会同步到此项目的密码库。') }}</p>
+              </div>
+              <div v-if="removalRequest" class="removal-review-pending">
+                <p role="status">{{ tr('这次保存已提交。重试会核对同一次操作，请勿重复新建移除。') }}</p>
+                <m3e-button variant="tonal" type="button" :disabled="credentialSaving" @click="showPendingRemovals">{{ tr('查看待处理操作') }}</m3e-button>
+              </div>
             </div>
-            <div v-show="!removalReview && !removalRequest" :inert="credentialSaving || removalReview || Boolean(removalRequest)" class="editor-fields login-item-form structured-editor"><LoginEditorFields @switch-type="switchCredentialCreate" :form="form" :editing="Boolean(editingId)" :owner="editingCredentialSnapshot" :providers="providers" :totp-items="totpItems" :items="vaultItems" :ssh-format-hint="sshBitwardenFormatHint" :native-bitwarden-ssh="nativeBitwardenSshEdit" :qr-data-url="specialQrDataUrl" :qr-error="specialQrError" v-model:barcode-mode="barcodeRenderMode" @apply-raw="applySpecialRaw" @copy-payload="copySpecialPayload" @generate-qr="refreshSpecialQr" @clear-qr="clearSpecialQr" /></div>
+            <div v-show="!removalReview && !removalRequest" :inert="credentialSaving || removalReview || Boolean(removalRequest)" class="editor-fields login-item-form structured-editor"><LoginEditorFields :form="form" :editing="Boolean(editingId)" :saving="credentialSaving" :owner="editingCredentialSnapshot" :providers="providers" :totp-items="totpItems" :items="vaultItems" :ssh-format-hint="sshBitwardenFormatHint" :native-bitwarden-ssh="nativeBitwardenSshEdit" :qr-data-url="specialQrDataUrl" :qr-error="specialQrError" v-model:barcode-mode="barcodeRenderMode" @apply-raw="applySpecialRaw" @copy-payload="copySpecialPayload" @generate-qr="refreshSpecialQr" @clear-qr="clearSpecialQr" /></div>
 
           </form>
-<footer slot="actions" end><p v-if="formError" class="form-error editor-footer-status" role="alert">{{ formError }}</p><m3e-button v-if="removalReview && !removalRequest" variant="text" type="button" :disabled="credentialSaving" @click="setRemovalReview(false)">{{ tr('返回编辑') }}</m3e-button><m3e-button v-else variant="text" type="button" :disabled="credentialSaving" @click="editorOpen = false">{{ removalRequest ? tr('关闭') : tr('取消') }}</m3e-button><m3e-button data-credential-save form="login-item-form" variant="filled" type="submit" :disabled="credentialSaving">{{ credentialSaving ? tr('正在保存…') : removalRequest ? tr('重试这次保存') : removalReview ? tr('确认移除并保存') : removalSelection.length ? tr('查看移除并保存') : tr('加密保存') }}</m3e-button></footer>
+<footer slot="actions" end><p v-if="formError" class="form-error editor-footer-status" role="alert">{{ formError }}</p><m3e-button v-if="removalReview && !removalRequest" variant="text" type="button" :disabled="credentialSaving" @click="setRemovalReview(false)">{{ tr('返回编辑') }}</m3e-button><m3e-button v-else variant="text" type="button" :disabled="credentialSaving" @click="requestLoginClose()">{{ removalRequest ? tr('关闭') : tr('取消') }}</m3e-button><m3e-button data-credential-save form="login-item-form" variant="filled" type="submit" :disabled="credentialSaving">{{ credentialSaving ? tr('正在保存…') : removalRequest ? tr('重试这次保存') : removalReview ? tr('确认移除并保存') : removalSelection.length ? tr('查看移除并保存') : tr('加密保存') }}</m3e-button></footer>
+<DiscardChangesDialog v-if="loginClose.pending.value" @continue-editing="loginClose.pending.value = false" @discard="loginClose.discard" />
 </m3e-dialog>
 
     </Transition>
+
+    <Transition name="dialog" :css="lifecycle === 'unlocked'" @after-enter="focusActiveDialog" @after-leave="restoreDialogFocus">
+      <div v-if="filterDialogOpen" class="modal-backdrop filter-modal-backdrop" role="presentation" @mousedown.self="filterDialogOpen = false">
+        <section class="filter-dialog" role="dialog" aria-modal="true" aria-labelledby="filter-dialog-title">
+          <header class="filter-dialog-header">
+            <div class="filter-dialog-heading">
+              <M3eIconBadge class="dialog-header-badge" tone="primary" size="42px" icon-size="22px" :animate-on-hover="false" aria-hidden="true"><m3e-icon name="tune" aria-hidden="true" /></M3eIconBadge>
+              <div class="filter-dialog-title-copy">
+                <h2 id="filter-dialog-title">{{ tr('筛选密码库') }}</h2>
+                <p class="filter-dialog-summary" :title="managerFilterSummary">{{ managerFilterSummary || tr('快捷筛选') }}</p>
+              </div>
+            </div>
+            <m3e-icon-button :aria-label="tr('关闭筛选')" @click="filterDialogOpen = false"><m3e-icon name="close" /></m3e-icon-button>
+          </header>
+          <div class="filter-dialog-body">
+            <section class="filter-section filter-quick-section" aria-labelledby="filter-quick-title">
+              <h3 id="filter-quick-title">{{ tr('快捷筛选') }}</h3>
+              <div class="filter-chip-row" role="group" :aria-label="tr('快捷筛选条件')">
+                <m3e-filter-chip v-for="option in managerQuickFilterOptions" :key="option.key" role="button" variant="elevated" :selected.prop="hasAndroidFilter(option.key)" @beforeinput.prevent @click="toggleAndroidQuickFilter(option.key)">
+                  <m3e-icon slot="icon" :name="option.icon" aria-hidden="true" />{{ option.label }}
+                </m3e-filter-chip>
+              </div>
+            </section>
+            <section class="filter-section filter-scope-section">
+              <div class="filter-scope-fields">
+                <m3e-form-field v-field-label variant="filled" hide-required-marker hide-subscript="always" class="field filter-kind-field">
+                  <label slot="label">{{ tr('项目类型') }}</label>
+                  <component :is="materialSelectTag" @input="kindFilter = ($event.target as HTMLElement &amp; { value: string }).value === 'all' ? undefined : ($event.target as HTMLElement &amp; { value: string }).value as VaultItemKind">
+                    <component :is="materialOptionTag" :selected.prop="!kindFilter" value="all">{{ tr('全部类型') }}</component>
+                    <component :is="materialOptionTag" v-for="kind in (['login','api-token','card','identity','billing-address','payment-account','secure-note','totp','passkey'] as VaultItemKind[])" :key="kind" :selected.prop="kindFilter === kind" :value="kind">{{ itemKindLabel(kind) }}</component>
+                  </component>
+                </m3e-form-field>
+                <m3e-form-field v-field-label variant="filled" hide-required-marker hide-subscript="always" class="field filter-source-field">
+                  <label slot="label">{{ tr('当前数据库') }}</label>
+                  <component :is="materialSelectTag" @input="databaseSourceFilter = ($event.target as HTMLElement &amp; { value: string }).value">
+                    <component :is="materialOptionTag" :selected.prop="databaseSourceFilter === 'all'" value="all">{{ tr('全部数据库') }}</component>
+                    <component :is="materialOptionTag" :selected.prop="databaseSourceFilter === 'local'" value="local">{{ tr('Monica 本地库') }}</component>
+                    <component :is="materialOptionTag" v-for="source in databaseSources" :key="source.id" :selected.prop="databaseSourceFilter === source.id" :value="source.id">{{ providerDisplayName(source) }}</component>
+                  </component>
+                </m3e-form-field>
+              </div>
+            </section>
+            <section class="filter-section filter-folders" aria-labelledby="filter-folders-title">
+              <h3 id="filter-folders-title">{{ tr('文件夹') }}</h3>
+              <FolderScopeList v-model="folderFilter" :folders="databaseFolders" :source-names="sourceNames" :show-source="databaseSourceFilter === 'all'" />
+            </section>
+          </div>
+          <footer>
+            <p class="filter-result-count" role="status">{{ tr('{0} 个结果', { 0: listTotal }) }}</p>
+            <div class="filter-footer-actions">
+              <m3e-button variant="text" :disabled="!hasActiveManagerFilter" @click="clearManagerFilters()">{{ tr('清除筛选') }}</m3e-button>
+              <m3e-button variant="filled" @click="filterDialogOpen = false">{{ tr('完成') }}</m3e-button>
+            </div>
+          </footer>
+        </section>
+      </div>
+    </Transition>
+    <PasskeyGuide v-if="passkeyGuideOpen" @close="passkeyGuideOpen = false" @sources="passkeyGuideOpen = false; navigate('providers')" />
 
     <Mdbx2BatchTransferDialog
       v-if="mdbx2BatchTransferDialogOpen"
@@ -3435,25 +3874,25 @@ function errorCode(error: unknown): string | undefined {
       @notice="showNotice"
     />
 
-    <div v-if="webDavDialogOpen" class="modal-backdrop" role="presentation" @mousedown.self="closeWebDavDialog"><section class="editor-dialog provider-dialog" role="dialog" aria-modal="true" aria-labelledby="webdav-dialog-title"><header><div><h2 id="webdav-dialog-title">{{ editingWebDavId ? tr('编辑 WebDAV') : tr('连接 Monica Android WebDAV') }}</h2><p>{{ tr('读取并无损写回 Android 的 Monica_Backups 快照。') }}</p></div><m3e-icon-button :aria-label="tr('关闭 WebDAV 设置')" @click="closeWebDavDialog"><m3e-icon name="close"></m3e-icon></m3e-icon-button></header>
-      <form class="provider-form" @submit.prevent="saveWebDav">
-        <m3e-form-field v-field-label variant="filled" hide-required-marker class="field"><label slot="label">{{ tr('显示名称') }}</label><input v-model="webDavForm.name" autocomplete="off" placeholder="Monica Android WebDAV" /></m3e-form-field>
+    <div v-if="webDavDialogOpen" class="modal-backdrop" role="presentation" @mousedown.self="closeWebDavDialog"><section class="editor-dialog provider-dialog embedded-provider-dialog" role="dialog" aria-modal="true" aria-labelledby="webdav-dialog-title"><header class="embedded-provider-header"><div class="embedded-provider-heading"><M3eIconBadge :tone="providerTone('webdav')" size="44px" icon-size="22px" :animate-on-hover="false" aria-hidden="true"><m3e-icon name="folder_copy" /></M3eIconBadge><div class="embedded-provider-title-copy"><h2 id="webdav-dialog-title">{{ editingWebDavId ? tr('编辑 WebDAV') : tr('连接 Monica Android WebDAV') }}</h2><p>{{ tr('读取并无损写回 Android 的 Monica_Backups 快照。') }}</p></div></div><m3e-icon-button :aria-label="tr('关闭 WebDAV 设置')" @click="closeWebDavDialog"><m3e-icon name="close"></m3e-icon></m3e-icon-button></header>
+      <form class="provider-form embedded-provider-form" @submit.prevent="saveWebDav">
+        <m3e-form-field v-field-label variant="filled" hide-required-marker class="field field-wide"><label slot="label">{{ tr('显示名称') }}</label><input v-model="webDavForm.name" autocomplete="off" placeholder="Monica Android WebDAV" /></m3e-form-field>
         <m3e-form-field v-field-label variant="filled" hide-required-marker hide-subscript="never" class="field field-wide"><label slot="label">{{ tr('WebDAV 地址 *') }}</label><input v-model="webDavForm.baseUrl" type="url" autocomplete="url" placeholder="https://cloud.example.com/remote.php/dav/files/user" required /><small slot="hint">{{ tr('可以填写服务器根路径，也可以直接填写 Monica_Backups 路径。') }}</small></m3e-form-field>
         <m3e-form-field v-field-label variant="filled" hide-required-marker class="field"><label slot="label">{{ tr('用户名') }}</label><input v-model="webDavForm.username" autocomplete="username" /></m3e-form-field>
         <m3e-form-field v-field-label variant="filled" hide-required-marker class="field"><label slot="label">{{ tr('WebDAV 密码') }}</label><input v-model="webDavForm.password" type="password" autocomplete="current-password" :placeholder="webDavForm.passwordConfigured ? tr('已加密保存；留空保持不变') : ''" /></m3e-form-field>
         <m3e-form-field v-field-label variant="filled" hide-required-marker hide-subscript="never" class="field field-wide"><label slot="label">{{ tr('Android 备份加密密码（可选）') }}</label><input v-model="webDavForm.backupPassword" type="password" autocomplete="new-password" :placeholder="webDavForm.backupPasswordConfigured ? tr('已加密保存；留空保持不变') : tr('留空使用普通 ZIP')" /><small slot="hint">{{ tr('留空时读写普通 ZIP；填写任意长度密码后，后续快照使用 MONICA_ENC_V1。导入加密快照时需要填写对应密码。') }}</small></m3e-form-field>
-        <label v-choice-label class="favorite-row field-wide"><m3e-checkbox :checked.prop="webDavForm.isDefaultSaveTarget" @input="webDavForm.isDefaultSaveTarget = ($event.target as HTMLElement &amp; { checked: boolean }).checked"   /><span>{{ tr('设为新项目的默认保存目标') }}</span></label>
+        <label v-choice-label class="favorite-row field-wide embedded-default-toggle"><m3e-checkbox :checked.prop="webDavForm.isDefaultSaveTarget" @input="webDavForm.isDefaultSaveTarget = ($event.target as HTMLElement &amp; { checked: boolean }).checked"   /><span>{{ tr('设为新项目的默认保存目标') }}</span></label>
         <p v-if="webDavError" class="form-error field-wide" role="alert">{{ webDavError }}</p>
         <footer class="provider-actions field-wide"><m3e-button variant="text" type="button" @click="closeWebDavDialog">{{ tr('取消') }}</m3e-button><m3e-button variant="tonal" type="button" :disabled="Boolean(webDavBusy)" @click="testWebDav">{{ webDavBusy === 'test' ? tr('测试中…') : tr('测试连接') }}</m3e-button><m3e-button variant="filled" type="submit" :disabled="Boolean(webDavBusy)">{{ webDavBusy === 'save' ? tr('保存中…') : tr('加密保存') }}</m3e-button></footer>
       </form>
     </section></div>
 
     <OneDriveKeePassDialog v-if="oneDriveDialogOpen" :provider="editingOneDriveProvider" @close="oneDriveDialogOpen = false; editingOneDriveProvider = undefined" @connected="connectedOneDrive" @changed="refreshProviders" />
-    <div v-if="keePassDialogOpen" class="modal-backdrop" role="presentation" @mousedown.self="closeKeePassDialog"><section class="editor-dialog provider-dialog keepass-provider-dialog" role="dialog" aria-modal="true" aria-labelledby="keepass-dialog-title"><header><div><h2 id="keepass-dialog-title">{{ keePassDialogTitle }}</h2><p>{{ keePassForm.sourceMode === 'webdav' ? tr('WebDAV 与 KDBX 凭据会加密保存在 Monica 密码库中，本机工作副本仅保存 KDBX 密文。') : tr('本地文件密码和密钥文件仅用于当前后台会话。') }}</p></div><m3e-icon-button :aria-label="tr('关闭 KeePass 设置')" :disabled="keePassBusy === 'open'" @click="closeKeePassDialog"><m3e-icon name="close"></m3e-icon></m3e-icon-button></header>
-      <form class="provider-form" @submit.prevent="connectKeePass">
+    <div v-if="keePassDialogOpen" class="modal-backdrop" role="presentation" @mousedown.self="closeKeePassDialog"><section class="editor-dialog provider-dialog keepass-provider-dialog embedded-provider-dialog" role="dialog" aria-modal="true" aria-labelledby="keepass-dialog-title"><header class="embedded-provider-header"><div class="embedded-provider-heading"><M3eIconBadge :tone="providerTone('keepass')" size="44px" icon-size="22px" :animate-on-hover="false" aria-hidden="true"><m3e-icon name="key" /></M3eIconBadge><div class="embedded-provider-title-copy"><h2 id="keepass-dialog-title">{{ keePassDialogTitle }}</h2><p>{{ keePassForm.sourceMode === 'webdav' ? tr('WebDAV 与 KDBX 凭据会加密保存在 Monica 密码库中，本机工作副本仅保存 KDBX 密文。') : tr('本地文件密码和密钥文件仅用于当前后台会话。') }}</p></div></div><m3e-icon-button :aria-label="tr('关闭 KeePass 设置')" :disabled="keePassBusy === 'open'" @click="closeKeePassDialog"><m3e-icon name="close"></m3e-icon></m3e-icon-button></header>
+      <form class="provider-form embedded-provider-form" @submit.prevent="connectKeePass">
         <fieldset v-if="!editingKeePassId" class="login-type-picker keepass-source-picker field-wide"><legend>{{ tr('来源') }}</legend><m3e-radio-group class="login-type-segments keepass-source-segments" :aria-label="tr('来源')"><label v-choice-label><m3e-radio :checked.prop="keePassForm.sourceMode === 'local-file'" @input="keePassForm.sourceMode = 'local-file'"   value="local-file" @change="keePassError = ''; keePassDialogNotice = ''" /><span>{{ tr('本地文件') }}</span></label><label v-choice-label><m3e-radio :checked.prop="keePassForm.sourceMode === 'webdav'" @input="keePassForm.sourceMode = 'webdav'"   value="webdav" @change="keePassError = ''; keePassDialogNotice = ''" /><span>{{ tr('WebDAV 文件') }}</span></label></m3e-radio-group></fieldset>
         <m3e-form-field v-field-label variant="filled" hide-required-marker class="field"><label slot="label">{{ tr('显示名称') }}</label><input v-model="keePassForm.name" autofocus autocomplete="off" placeholder="KeePass" /></m3e-form-field>
-        <div class="field"><span>{{ tr('当前保护方式') }}</span><div class="protection-preview" aria-live="polite"><m3e-icon :name="keePassKeyFile || keePassForm.keyFileConfigured ? 'key' : 'password'"></m3e-icon><strong>{{ keePassProtectionPreview }}</strong></div><small>{{ tr('密码允许留空；数据库必须与密码和密钥文件组合匹配。') }}</small></div>
+        <div class="field keepass-protection-card"><span>{{ tr('当前保护方式') }}</span><div class="protection-preview" aria-live="polite"><m3e-icon :name="keePassKeyFile || keePassForm.keyFileConfigured ? 'key' : 'password'"></m3e-icon><strong>{{ keePassProtectionPreview }}</strong></div><small>{{ tr('密码允许留空；数据库必须与密码和密钥文件组合匹配。') }}</small></div>
 
         <template v-if="keePassForm.sourceMode === 'local-file'">
           <div class="field field-wide"><span>{{ tr('KeePass 数据库文件 *') }}</span><label class="file-action provider-file-action"><m3e-icon name="folder_open"></m3e-icon><span>{{ keePassDatabaseFile?.name || (keePassForm.currentFileName ? tr('重新选择 ') + keePassForm.currentFileName : tr('选择 .kdbx 文件')) }}</span><input ref="keePassFileInput" type="file" accept=".kdbx,application/octet-stream" :aria-label="tr('KeePass 数据库文件')" @change="selectKeePassDatabase" /></label><small>{{ tr('重启后重新选择原文件或最近导出的文件，可解锁本机保留的修改。') }}</small></div>
@@ -3465,12 +3904,16 @@ function errorCode(error: unknown): string | undefined {
           <m3e-form-field v-field-label variant="filled" hide-required-marker class="field"><label slot="label">{{ tr('远端 .kdbx 位置') }}</label><input v-model="keePassForm.remotePath" autocomplete="off" placeholder="vaults/main.kdbx" /></m3e-form-field>
         </template>
 
-        <div class="field field-wide"><span>{{ tr('密钥文件（可选）') }}</span><label class="file-action provider-file-action secondary"><m3e-icon name="key"></m3e-icon><span>{{ keePassKeyFile?.name || (keePassForm.sourceMode === 'webdav' && keePassForm.keyFileConfigured ? tr('已加密保存；选择新文件可替换') : tr('选择 .key / .keyx / XML / 二进制密钥文件')) }}</span><input ref="keePassKeyFileInput" type="file" :aria-label="tr('密钥文件（可选）')" @change="selectKeePassKeyFile" /></label><small>{{ tr('兼容 KeePass XML v1/v2、32 字节二进制、64 位十六进制文本及任意文件哈希模式。') }}</small></div>
-        <m3e-form-field v-field-label variant="filled" hide-required-marker hide-subscript="never" class="field field-wide"><label slot="label">{{ tr('数据库密码（可留空）') }}</label><input v-model="keePassForm.password" :type="revealKeePassPassword ? 'text' : 'password'" autocomplete="current-password" :placeholder="keePassForm.sourceMode === 'webdav' && keePassForm.databaseCredentialStored ? tr('已加密保存；留空保持不变') : ''" /><m3e-button slot="suffix" variant="text" type="button" @click="revealKeePassPassword = !revealKeePassPassword">{{ revealKeePassPassword ? tr('隐藏') : tr('显示') }}</m3e-button><small slot="hint">{{ tr('长度不受限制；编辑远端来源时留空沿用现有加密凭据。') }}</small></m3e-form-field>
-        <label v-choice-label class="favorite-row field-wide"><m3e-checkbox :checked.prop="keePassForm.isDefaultSaveTarget" @input="keePassForm.isDefaultSaveTarget = ($event.target as HTMLElement &amp; { checked: boolean }).checked"   /><span>{{ tr('设为新项目的默认保存目标') }}</span></label>
-        <div class="provider-boundaries field-wide" :aria-label="tr('KeePass 浏览器能力边界')">
-          <div class="boundary-row"><m3e-icon name="info"></m3e-icon><span>{{ keePassForm.sourceMode === 'webdav' ? tr('远端写入使用精确 ETag；字段或结构冲突会停止覆盖，并保留本机加密工作副本。') : tr('已保存的修改会在本机加密保留。解锁仍需数据库密码或密钥文件，完成后请导出并保存 KDBX。') }}</span></div>
-        </div>
+        <div class="field field-wide"><span>{{ tr('密钥文件（可选）') }}</span><label class="file-action provider-file-action secondary"><m3e-icon name="key"></m3e-icon><span>{{ keePassKeyFile?.name || (keePassForm.sourceMode === 'webdav' && keePassForm.keyFileConfigured ? tr('已加密保存；选择新文件可替换') : tr('选择 .key / .keyx / XML / 二进制密钥文件')) }}</span><input ref="keePassKeyFileInput" type="file" :aria-label="tr('密钥文件（可选）')" @change="selectKeePassKeyFile" /></label></div>
+        <m3e-form-field v-field-label variant="filled" hide-required-marker class="field field-wide"><label slot="label">{{ tr('数据库密码（可留空）') }}</label><input v-model="keePassForm.password" :type="revealKeePassPassword ? 'text' : 'password'" autocomplete="current-password" :placeholder="keePassForm.sourceMode === 'webdav' && keePassForm.databaseCredentialStored ? tr('已加密保存；留空保持不变') : ''" /><m3e-button slot="suffix" variant="text" type="button" @click="revealKeePassPassword = !revealKeePassPassword">{{ revealKeePassPassword ? tr('隐藏') : tr('显示') }}</m3e-button></m3e-form-field>
+        <label v-choice-label class="favorite-row field-wide embedded-default-toggle"><m3e-checkbox :checked.prop="keePassForm.isDefaultSaveTarget" @input="keePassForm.isDefaultSaveTarget = ($event.target as HTMLElement &amp; { checked: boolean }).checked"   /><span>{{ tr('设为新项目的默认保存目标') }}</span></label>
+        <m3e-expansion-panel class="source-note-disclosure field-wide" :aria-label="tr('KeePass 浏览器能力边界')">
+          <span slot="header" class="source-note-header"><m3e-icon name="info" aria-hidden="true" /><span>{{ tr('兼容性与存储说明') }}</span></span>
+          <div class="source-note-body">
+            <p>{{ keePassForm.sourceMode === 'webdav' ? tr('远端写入使用精确 ETag；字段或结构冲突会停止覆盖，并保留本机加密工作副本。') : tr('已保存的修改会在本机加密保留。解锁仍需数据库密码或密钥文件，完成后请导出并保存 KDBX。') }}</p>
+            <p>{{ tr('兼容 KeePass XML v1/v2、32 字节二进制、64 位十六进制文本及任意文件哈希模式。') }} {{ tr('长度不受限制；编辑远端来源时留空沿用现有加密凭据。') }}</p>
+          </div>
+        </m3e-expansion-panel>
         <p v-if="keePassDialogNotice" class="keepass-dialog-notice field-wide" role="status" aria-live="polite"><m3e-icon name="check_circle"></m3e-icon><span>{{ keePassDialogNotice }}</span></p>
         <p v-if="keePassError" class="form-error field-wide" role="alert">{{ keePassError }}</p>
         <footer class="provider-actions field-wide"><m3e-button variant="text" type="button" :disabled="keePassBusy === 'open'" @click="closeKeePassDialog">{{ tr('取消') }}</m3e-button><m3e-button v-if="keePassForm.sourceMode === 'webdav'" variant="tonal" type="button" :disabled="Boolean(keePassBusy)" @click="testKeePassWebDav">{{ keePassBusy === 'test' ? tr('测试中…') : tr('测试连接') }}</m3e-button><m3e-button variant="filled" type="submit" :disabled="Boolean(keePassBusy)">{{ keePassBusy === 'open' ? tr('正在验证并解锁…') : keePassForm.sourceMode === 'webdav' ? editingKeePassId ? tr('保存并重新连接') : tr('连接并解锁') : editingKeePassId ? tr('重新选择并解锁') : tr('解锁并连接') }}</m3e-button></footer>
@@ -3479,19 +3922,28 @@ function errorCode(error: unknown): string | undefined {
 
 
 
-    <div v-if="bitwardenDialogOpen" class="modal-backdrop" role="presentation" @mousedown.self="closeBitwardenDialog"><section class="editor-dialog" role="dialog" aria-modal="true" aria-labelledby="bitwarden-dialog-title"><header><div><h2 id="bitwarden-dialog-title">{{ editingBitwardenId ? tr('重新登录 Bitwarden') : tr('连接 Bitwarden') }}</h2><p>{{ tr('主密码只用于本次登录和密钥派生，不会保存。') }}</p></div><m3e-icon-button :aria-label="tr('关闭')" @click="closeBitwardenDialog"><m3e-icon name="close"></m3e-icon></m3e-icon-button></header><form class="editor-form" @submit.prevent="connectBitwarden">
-      <m3e-form-field v-field-label variant="filled" hide-required-marker class="field"><label slot="label">{{ tr('显示名称') }}</label><input v-model="bitwardenForm.name" autocomplete="off" /></m3e-form-field>
-      <m3e-form-field v-field-label variant="filled" hide-required-marker class="field"><label slot="label">{{ tr('服务区域') }}</label><component :is="materialSelectTag" id="bitwarden-server-region" :disabled="bitwardenBusy" @input="selectBitwardenServerRegion(($event.target as HTMLElement &amp; { value: string }).value)"><component :is="materialOptionTag" value="us" :selected.prop="bitwardenServerRegion === 'us'">{{ tr('美国（bitwarden.com）') }}</component><component :is="materialOptionTag" value="eu" :selected.prop="bitwardenServerRegion === 'eu'">{{ tr('欧洲（bitwarden.eu）') }}</component><component :is="materialOptionTag" value="custom" :selected.prop="bitwardenServerRegion === 'custom'">{{ tr('自托管') }}</component></component></m3e-form-field>
+    <div v-if="bitwardenDialogOpen" class="modal-backdrop" role="presentation" @mousedown.self="closeBitwardenDialog"><section class="editor-dialog provider-dialog embedded-provider-dialog" role="dialog" aria-modal="true" aria-labelledby="bitwarden-dialog-title"><header class="embedded-provider-header"><div class="embedded-provider-heading"><M3eIconBadge :tone="providerTone('bitwarden')" size="44px" icon-size="22px" :animate-on-hover="false" aria-hidden="true"><m3e-icon name="shield" /></M3eIconBadge><div class="embedded-provider-title-copy"><h2 id="bitwarden-dialog-title">{{ editingBitwardenId ? tr('重新登录 Bitwarden') : tr('连接 Bitwarden') }}</h2><p>{{ tr('主密码只用于本次登录和密钥派生，不会保存。') }}</p></div></div><m3e-icon-button :aria-label="tr('关闭')" @click="closeBitwardenDialog"><m3e-icon name="close"></m3e-icon></m3e-icon-button></header><form class="provider-form embedded-provider-form embedded-bitwarden-form" @submit.prevent="connectBitwarden">
+      <div class="embedded-bw-row">
+        <m3e-form-field v-field-label variant="filled" hide-required-marker class="field"><label slot="label">{{ tr('显示名称') }}</label><input v-model="bitwardenForm.name" autocomplete="off" /></m3e-form-field>
+        <m3e-form-field v-field-label variant="filled" hide-required-marker class="field"><label slot="label">{{ tr('服务区域') }}</label><component :is="materialSelectTag" id="bitwarden-server-region" :disabled="bitwardenBusy" @input="selectBitwardenServerRegion(($event.target as HTMLElement &amp; { value: string }).value)"><component :is="materialOptionTag" value="us" :selected.prop="bitwardenServerRegion === 'us'">{{ tr('美国（bitwarden.com）') }}</component><component :is="materialOptionTag" value="eu" :selected.prop="bitwardenServerRegion === 'eu'">{{ tr('欧洲（bitwarden.eu）') }}</component><component :is="materialOptionTag" value="custom" :selected.prop="bitwardenServerRegion === 'custom'">{{ tr('自托管') }}</component></component></m3e-form-field>
+      </div>
       <m3e-form-field v-field-label variant="filled" hide-required-marker hide-subscript="never" class="field"><label slot="label">{{ tr('服务器地址 *') }}</label><input v-model="bitwardenForm.vaultUrl" type="url" autocomplete="url" required :disabled="bitwardenBusy" /><small slot="hint">{{ tr('自托管请填写 Vault 根地址，例如 https://vault.example.com。') }}</small></m3e-form-field>
-      <m3e-form-field v-field-label variant="filled" hide-required-marker class="field"><label slot="label">{{ tr('邮箱 *') }}</label><input v-model="bitwardenForm.email" type="email" autocomplete="username" required :disabled="bitwardenBusy" /></m3e-form-field>
-      <m3e-form-field v-field-label variant="filled" hide-required-marker class="field"><label slot="label">{{ tr('主密码 *') }}</label><input v-model="bitwardenForm.masterPassword" type="password" autocomplete="current-password" required /></m3e-form-field>
-      <m3e-form-field v-field-label variant="filled" hide-required-marker hide-subscript="never" class="field"><label slot="label">{{ tr('组织 SSO 标识（可选）') }}</label><input v-model="bitwardenForm.ssoOrganizationIdentifier" autocomplete="off" :placeholder="tr('仅企业 SSO 账户填写')" /><small slot="hint">{{ tr('填写后将通过 Bitwarden 官方 OAuth 窗口登录，回调只在后台校验。') }}</small></m3e-form-field>
+      <div class="embedded-bw-row">
+        <m3e-form-field v-field-label variant="filled" hide-required-marker class="field"><label slot="label">{{ tr('邮箱 *') }}</label><input v-model="bitwardenForm.email" type="email" autocomplete="username" required :disabled="bitwardenBusy" /></m3e-form-field>
+        <m3e-form-field v-field-label variant="filled" hide-required-marker class="field"><label slot="label">{{ tr('主密码 *') }}</label><input v-model="bitwardenForm.masterPassword" type="password" autocomplete="current-password" required /></m3e-form-field>
+      </div>
       <m3e-form-field v-field-label variant="filled" hide-required-marker hide-subscript="never" v-if="bitwardenDeviceVerificationRequired" class="field"><label slot="label">{{ tr('新设备验证码 *') }}</label><input v-model="bitwardenForm.newDeviceOtp" inputmode="numeric" autocomplete="one-time-code" required autofocus /><small slot="hint">{{ tr('Bitwarden 已向账号邮箱发送新设备验证码，验证后即可连接。') }}</small></m3e-form-field>
-      <template v-else-if="bitwardenTwoFactorProviders.length"><m3e-form-field v-field-label variant="filled" hide-required-marker class="field"><label slot="label">{{ tr('两步验证方式') }}</label><component :is="materialSelectTag" @input="bitwardenForm.twoFactorProvider = Number(($event.target as HTMLElement &amp; { value: string }).value)" ><component :is="materialOptionTag" :selected.prop="String(bitwardenForm.twoFactorProvider ?? '') === String(provider)" v-for="provider in bitwardenTwoFactorProviders" :key="provider" :value="provider">{{ twoFactorName(provider) }}</component></component></m3e-form-field><m3e-form-field v-field-label variant="filled" hide-required-marker v-if="![2, 4, 5].includes(bitwardenForm.twoFactorProvider)" class="field"><label slot="label">{{ tr('验证码 *') }}</label><input v-model="bitwardenForm.twoFactorCode" autocomplete="one-time-code" required autofocus /></m3e-form-field><div v-else class="boundary-row"><m3e-icon name="key"></m3e-icon><span>{{ tr('点击连接后会打开 Bitwarden 安全验证页面，验证结果只在后台转交给登录接口。') }}</span></div><m3e-button v-if="bitwardenForm.twoFactorProvider === 1" variant="tonal" type="button" :disabled="bitwardenBusy" @click="sendBitwardenEmailCode">{{ tr('发送邮箱验证码') }}</m3e-button><label v-choice-label class="favorite-row"><m3e-checkbox :checked.prop="bitwardenForm.rememberTwoFactor" @input="bitwardenForm.rememberTwoFactor = ($event.target as HTMLElement &amp; { checked: boolean }).checked"   /><span>{{ tr('让 Bitwarden 记住此设备') }}</span></label></template>
-       <label v-choice-label class="favorite-row"><m3e-checkbox :checked.prop="bitwardenForm.isDefaultSaveTarget" @input="bitwardenForm.isDefaultSaveTarget = ($event.target as HTMLElement &amp; { checked: boolean }).checked"   /><span>{{ tr('设为新项目的默认保存目标') }}</span></label>
+      <div v-else-if="bitwardenTwoFactorProviders.length" class="embedded-bw-2fa"><m3e-form-field v-field-label variant="filled" hide-required-marker class="field"><label slot="label">{{ tr('两步验证方式') }}</label><component :is="materialSelectTag" @input="bitwardenForm.twoFactorProvider = Number(($event.target as HTMLElement &amp; { value: string }).value)" ><component :is="materialOptionTag" :selected.prop="String(bitwardenForm.twoFactorProvider ?? '') === String(provider)" v-for="provider in bitwardenTwoFactorProviders" :key="provider" :value="provider">{{ twoFactorName(provider) }}</component></component></m3e-form-field><m3e-form-field v-field-label variant="filled" hide-required-marker v-if="![2, 4, 5].includes(bitwardenForm.twoFactorProvider)" class="field"><label slot="label">{{ tr('验证码 *') }}</label><input v-model="bitwardenForm.twoFactorCode" autocomplete="one-time-code" required autofocus /></m3e-form-field><div v-else class="boundary-row"><m3e-icon name="key"></m3e-icon><span>{{ tr('点击连接后会打开 Bitwarden 安全验证页面，验证结果只在后台转交给登录接口。') }}</span></div><m3e-button v-if="bitwardenForm.twoFactorProvider === 1" variant="tonal" type="button" :disabled="bitwardenBusy" @click="sendBitwardenEmailCode">{{ tr('发送邮箱验证码') }}</m3e-button><label v-choice-label class="favorite-row"><m3e-checkbox :checked.prop="bitwardenForm.rememberTwoFactor" @input="bitwardenForm.rememberTwoFactor = ($event.target as HTMLElement &amp; { checked: boolean }).checked"   /><span>{{ tr('让 Bitwarden 记住此设备') }}</span></label></div>
+       <label v-choice-label class="favorite-row embedded-default-toggle"><m3e-checkbox :checked.prop="bitwardenForm.isDefaultSaveTarget" @input="bitwardenForm.isDefaultSaveTarget = ($event.target as HTMLElement &amp; { checked: boolean }).checked"   /><span>{{ tr('设为新项目的默认保存目标') }}</span></label>
+      <m3e-expansion-panel class="source-note-disclosure" :open.prop="Boolean(bitwardenForm.ssoOrganizationIdentifier.trim())">
+        <span slot="header" class="source-note-header"><m3e-icon name="tune" aria-hidden="true" /><span>{{ tr('企业 SSO 与说明') }}</span></span>
+        <div class="source-note-body">
+          <m3e-form-field v-field-label variant="filled" hide-required-marker hide-subscript="always" class="field"><label slot="label">{{ tr('组织 SSO 标识（可选）') }}</label><input v-model="bitwardenForm.ssoOrganizationIdentifier" autocomplete="off" :placeholder="tr('仅企业 SSO 账户填写')" /></m3e-form-field>
+          <p>{{ tr('支持个人与组织共享 Cipher；缺失组织密钥的项目会保留本地缓存并给出提示。') }}</p>
+        </div>
+      </m3e-expansion-panel>
       <p v-if="bitwardenError" class="form-error" role="alert">{{ bitwardenError }}</p>
-      <div class="boundary-row"><m3e-icon name="verified_user"></m3e-icon><span>{{ tr('支持个人与组织共享 Cipher；缺失组织密钥的项目会保留本地缓存并给出提示。') }}</span></div>
-      <footer><m3e-button variant="text" type="button" @click="closeBitwardenDialog">{{ tr('取消') }}</m3e-button><m3e-button variant="filled" type="submit" :disabled="bitwardenBusy">{{ bitwardenBusy ? tr('连接中…') : bitwardenDeviceVerificationRequired ? tr('验证新设备并连接') : bitwardenTwoFactorProviders.length ? tr('验证并连接') : bitwardenForm.ssoOrganizationIdentifier.trim() ? tr('打开 SSO 并连接') : tr('登录并连接') }}</m3e-button></footer>
+      <footer class="provider-actions"><m3e-button variant="text" type="button" @click="closeBitwardenDialog">{{ tr('取消') }}</m3e-button><m3e-button variant="filled" type="submit" :disabled="bitwardenBusy">{{ bitwardenBusy ? tr('连接中…') : bitwardenDeviceVerificationRequired ? tr('验证新设备并连接') : bitwardenTwoFactorProviders.length ? tr('验证并连接') : bitwardenForm.ssoOrganizationIdentifier.trim() ? tr('打开 SSO 并连接') : tr('登录并连接') }}</m3e-button></footer>
     </form></section></div>
 
     <PasswordProjectRestoreDialog v-if="restoringProject" :items="restoringProject.items" :anchor-item-id="restoringProject.anchorItemId" :source-name="restoringProject.sourceName" :keepass-project="restoringProject.keepassProject" @close="restoringProject = undefined" @completed="projectRestoreCompleted" @changed="refreshItems" @pending="showPendingRestores" />
@@ -3509,6 +3961,238 @@ function errorCode(error: unknown): string | undefined {
       @confirm="submitConfirmationAction"
     />
 
+    <UnifiedBackupDialog v-if="unifiedBackupIntent" :intent="unifiedBackupIntent" :mode="protectionMode" :hello-available="Boolean(windowsHelloStatus?.unlockAvailable)" :initialized="lifecycle === 'unlocked'" @close="unifiedBackupIntent = undefined" @enter-vault="unifiedBackupIntent = undefined; navigate('vault')" @restored="finishFirstRunMdbx([], protectionMode === 'device-key' ? 'device-key' : 'master-password')" />
     <AuthenticatedExportDialog v-if="exportBackupDialogOpen && lifecycle === 'unlocked'" :format="exportFormat" :mode="protectionMode" :hello-available="Boolean(windowsHelloStatus?.unlockAvailable)" :count="vaultItems.length" :recovery-id="exportRecoveryId" @close="closeExportBackupDialog" @exported="finishAuthenticatedExport" />
+    <VaultItemContextMenu
+      :open="Boolean(contextMenu)"
+      :x="contextMenu?.x ?? 0"
+      :y="contextMenu?.y ?? 0"
+      :title="contextMenu?.item.title ?? ''"
+      :subtitle="contextMenuSubtitle"
+      :actions="contextMenuActions"
+      @close="closeItemContextMenu"
+    />
   </m3e-theme>
 </template>
+
+<style scoped>
+.embedded-provider-dialog {
+  width: min(640px, 100%);
+}
+.embedded-provider-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.embedded-provider-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.embedded-provider-title-copy {
+  min-width: 0;
+}
+.embedded-provider-title-copy h2 {
+  margin: 0;
+  font-size: 1.25rem;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+.embedded-provider-title-copy p {
+  margin: 4px 0 0;
+  font-size: 0.84375rem;
+  line-height: 1.45;
+  color: var(--md-sys-color-on-surface-variant, var(--app-muted));
+  overflow-wrap: anywhere;
+}
+.embedded-default-toggle {
+  padding: 8px 12px;
+  border-radius: 14px;
+  background: var(--md-sys-color-surface-container-low, var(--app-surface-2));
+}
+.keepass-protection-card {
+  padding: 10px 14px;
+  border-radius: 16px;
+  background: var(--md-sys-color-surface-container-low, var(--app-surface-2));
+}
+.embedded-bitwarden-form {
+  display: grid;
+  gap: 14px;
+}
+.embedded-bw-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 12px;
+  min-width: 0;
+}
+.embedded-bw-2fa {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 18px;
+  background: var(--md-sys-color-surface-container-low, var(--app-surface-2));
+}
+.embedded-dialog-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.embedded-dialog-heading h2 {
+  margin: 0;
+  font-size: 1.25rem;
+  line-height: 1.3;
+}
+.bulk-trash-body {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.bulk-trash-summary {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface, var(--app-text));
+}
+.bulk-trash-notes {
+  display: grid;
+  gap: 3px;
+}
+.bulk-trash-notes p {
+  margin: 0;
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 6px;
+  background: var(--md-sys-color-surface-container-low, var(--app-surface-2));
+  color: var(--md-sys-color-on-surface-variant, var(--app-muted));
+  font-size: 0.84375rem;
+  line-height: 1.45;
+}
+.bulk-trash-notes p:first-child {
+  border-start-start-radius: 16px;
+  border-start-end-radius: 16px;
+}
+.bulk-trash-notes p:last-child {
+  border-end-start-radius: 16px;
+  border-end-end-radius: 16px;
+}
+.bulk-trash-notes m3e-icon {
+  --m3e-icon-size: 18px;
+  margin-top: 1px;
+  color: var(--md-sys-color-primary, var(--app-primary));
+}
+.bulk-trash-confirm {
+  --m3e-filled-button-container-color: var(--md-sys-color-error, #ba1a1a);
+  --m3e-filled-button-label-text-color: var(--md-sys-color-on-error, #ffffff);
+}
+.project-removal-review {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.removal-review-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.removal-review-head h3 {
+  margin: 0;
+  font-size: 1.0625rem;
+  line-height: 1.3;
+}
+.removal-review-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 3px;
+}
+.removal-review-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 6px;
+  background: var(--md-sys-color-error-container, #ffdad6);
+  color: var(--md-sys-color-on-error-container, #410002);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.removal-review-list li:first-child {
+  border-start-start-radius: 16px;
+  border-start-end-radius: 16px;
+}
+.removal-review-list li:last-child {
+  border-end-start-radius: 16px;
+  border-end-end-radius: 16px;
+}
+.removal-review-list m3e-icon {
+  --m3e-icon-size: 18px;
+  flex: 0 0 auto;
+}
+.removal-review-facts {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--md-sys-color-surface-container-low, var(--app-surface-2));
+  font-size: 0.84375rem;
+  line-height: 1.5;
+  color: var(--md-sys-color-on-surface-variant, var(--app-muted));
+}
+.removal-review-facts p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.removal-review-facts strong {
+  color: var(--md-sys-color-on-surface, var(--app-text));
+}
+.removal-review-pending {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--md-sys-color-tertiary-container, var(--app-surface-2));
+  color: var(--md-sys-color-on-tertiary-container, var(--app-text));
+  font-size: 0.84375rem;
+}
+.removal-review-pending p {
+  margin: 0;
+}
+.legacy-backup-card {
+  padding: 10px 14px;
+  border-radius: 18px;
+  background: var(--md-sys-color-surface-container-low, var(--app-surface-2));
+}
+.legacy-backup-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  min-height: 40px;
+  font-weight: 600;
+  font-size: 0.875rem;
+}
+.legacy-backup-summary m3e-icon {
+  --m3e-icon-size: 18px;
+  color: var(--md-sys-color-primary, var(--app-primary));
+}
+.legacy-backup-inner {
+  display: grid;
+  gap: 12px;
+  padding-top: 10px;
+}
+.legacy-backup-picked {
+  margin: 0;
+  font-weight: 500;
+}
+</style>

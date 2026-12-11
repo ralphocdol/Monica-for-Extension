@@ -20,6 +20,7 @@ import {
 import { base64ToBytes } from "../security/encoding";
 import { ExtensionRuntimeError, vaultClient } from "../runtime/client";
 import type { ProviderAttachmentRecoveryStatus } from "../runtime/messages";
+import M3eIconBadge from "./M3eIconBadge.vue";
 
 interface PendingUpload {
   expectedRevision?: string;
@@ -553,8 +554,11 @@ function transferErrorMessage(cause: unknown): string {
 <template>
   <div class="modal-backdrop attachment-backdrop" role="presentation" @mousedown.self="closeDialog">
     <section ref="dialogRoot" class="editor-dialog provider-attachments-dialog" data-nested-dialog role="dialog" aria-modal="true" aria-labelledby="provider-attachments-title">
-      <header>
-        <div>
+      <header class="attachments-dialog-header">
+        <div class="attachments-dialog-heading">
+          <M3eIconBadge tone="secondary" size="42px" icon-size="20px" :animate-on-hover="false" aria-hidden="true">
+            <m3e-icon name="attach_file" />
+          </M3eIconBadge>
           <h2 id="provider-attachments-title">{{ tr('附件 · {0}', { 0: item.title }) }}</h2>
         </div>
         <m3e-icon-button data-dialog-close :aria-label="tr('关闭附件管理')" :disabled="interactionLocked" @click="closeDialog"><m3e-icon name="close"></m3e-icon></m3e-icon-button>
@@ -725,60 +729,63 @@ function transferErrorMessage(cause: unknown): string {
 .provider-attachments-dialog > header {
   min-width: 0;
   overflow-x: clip;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }
 
-.provider-attachments-dialog > header > div {
+.attachments-dialog-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
   min-width: 0;
+  flex: 1 1 auto;
+}
+
+.attachments-dialog-heading h2 {
+  margin: 0;
+  font-size: 1.25rem;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
 }
 
 .attachment-toolbar {
   min-width: 0;
   display: flex;
-  align-items: end;
+  align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 12px;
+  padding: 12px 14px;
+  border-radius: 18px;
+  background: var(--md-sys-color-surface-container-low, var(--app-surface-2));
   overflow-x: clip;
 }
 
 .attachment-provider-field,
 .attachment-provider-summary {
   min-width: 0;
-  flex: 1 1 260px;
-}
-
-.attachment-provider-field {
-  display: grid;
-  gap: 6px;
-  font-weight: 600;
-}
-
-.attachment-provider-field select {
-  width: 100%;
-  min-height: 44px;
-  border: 1px solid var(--md-sys-color-outline, var(--app-outline));
-  border-radius: 8px;
-  padding: 8px 12px;
-  color: var(--app-text);
-  background: var(--md-sys-color-surface-container-lowest, var(--app-surface));
-  font: inherit;
+  flex: 1 1 240px;
 }
 
 .attachment-provider-summary {
-  min-height: 48px;
+  min-height: 44px;
   display: grid;
-  grid-template-columns: 32px minmax(0, 1fr);
+  grid-template-columns: 36px minmax(0, 1fr);
   align-items: center;
   gap: 12px;
 }
 
 .attachment-provider-summary > m3e-icon {
   --m3e-icon-size: 20px;
-  width: 32px;
-  height: 32px;
+  box-sizing: content-box;
+  padding: 8px;
   display: grid;
   place-items: center;
-  border-radius: 8px;
-  color: var(--app-primary);
+  border-radius: 999px;
+  color: var(--md-sys-color-on-secondary-container, var(--app-primary));
   background: var(--md-sys-color-secondary-container, var(--app-selected));
 }
 
@@ -811,11 +818,11 @@ function transferErrorMessage(cause: unknown): string {
 
 .keepass-managed-photos {
   min-width: 0;
-  border: 1px solid var(--md-sys-color-outline-variant, var(--app-outline));
-  border-radius: 8px;
+  border: 0;
+  border-radius: 20px;
   overflow: hidden;
   margin: 0 0 12px;
-  background: var(--md-sys-color-surface-container-lowest, var(--app-surface));
+  background: var(--md-sys-color-surface-container-low, var(--app-surface));
 }
 
 .keepass-managed-photos > header {
@@ -825,7 +832,6 @@ function transferErrorMessage(cause: unknown): string {
   justify-content: space-between;
   gap: 12px;
   padding: 12px 16px;
-  border-bottom: 1px solid var(--md-sys-color-outline-variant, var(--app-outline));
 }
 
 .keepass-managed-photos > header > div,
@@ -843,14 +849,14 @@ function transferErrorMessage(cause: unknown): string {
 }
 
 .keepass-managed-photos > header > m3e-icon {
-  flex: 0 0 32px;
-  width: 32px;
-  height: 32px;
+  flex: 0 0 36px;
+  box-sizing: content-box;
+  padding: 8px;
   display: grid;
   place-items: center;
-  color: var(--app-primary);
+  color: var(--md-sys-color-on-secondary-container, var(--app-primary));
   background: var(--md-sys-color-secondary-container, var(--app-selected));
-  border-radius: 8px;
+  border-radius: 999px;
   --m3e-icon-size: 20px;
 }
 
@@ -864,7 +870,7 @@ function transferErrorMessage(cause: unknown): string {
 }
 
 .keepass-managed-photo-row + .keepass-managed-photo-row {
-  border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline));
+  border-top: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, var(--app-outline)) 55%, transparent);
 }
 
 .managed-photo-icon {
@@ -872,9 +878,9 @@ function transferErrorMessage(cause: unknown): string {
   height: 40px;
   display: grid;
   place-items: center;
-  border-radius: 8px;
-  color: var(--app-primary);
-  background: var(--md-sys-color-surface-container-high, var(--app-surface-high));
+  border-radius: 999px;
+  color: var(--md-sys-color-on-secondary-container, var(--app-primary));
+  background: var(--md-sys-color-secondary-container, var(--app-surface-high));
 }
 
 .managed-photo-icon m3e-icon {
@@ -906,8 +912,8 @@ function transferErrorMessage(cause: unknown): string {
   grid-template-columns: 32px minmax(0, 1fr) 44px;
   align-items: start;
   gap: 12px;
-  border: 1px solid var(--md-sys-color-tertiary, var(--app-primary));
-  border-radius: 8px;
+  border: 0;
+  border-radius: 18px;
   padding: 12px 12px 12px 16px;
   margin: 0 0 12px;
   color: var(--md-sys-color-on-tertiary-container, var(--app-text));
@@ -915,8 +921,8 @@ function transferErrorMessage(cause: unknown): string {
 }
 
 .attachment-recovery-panel > m3e-icon {
-  width: 32px;
-  height: 32px;
+  box-sizing: content-box;
+  padding: 6px;
   display: grid;
   place-items: center;
   --m3e-icon-size: 20px;
@@ -946,13 +952,13 @@ function transferErrorMessage(cause: unknown): string {
 
 .attachment-upload-panel {
   min-height: 80px;
-  border: 1px solid var(--md-sys-color-primary, var(--app-primary));
-  border-radius: 8px;
+  border: 0;
+  border-radius: 18px;
   display: grid;
   grid-template-columns: 40px minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px;
-  padding: 12px;
+  padding: 12px 14px;
   margin-bottom: 12px;
   color: var(--md-sys-color-on-primary-container, var(--app-text));
   background: var(--md-sys-color-primary-container, var(--app-selected));
@@ -979,12 +985,12 @@ function transferErrorMessage(cause: unknown): string {
 
 .attachment-message {
   min-height: 48px;
-  border-radius: 8px;
+  border-radius: 16px;
   display: grid;
   grid-template-columns: 24px minmax(0, 1fr);
   align-items: center;
   gap: 10px;
-  padding: 10px 12px;
+  padding: 10px 14px;
   margin-bottom: 8px;
 }
 
@@ -993,7 +999,6 @@ function transferErrorMessage(cause: unknown): string {
 }
 
 .attachment-error {
-  border: 1px solid var(--md-sys-color-error, #ba1a1a);
   color: var(--md-sys-color-on-error-container, var(--app-text));
   background: var(--md-sys-color-error-container, var(--app-surface-high));
 }
@@ -1005,14 +1010,14 @@ function transferErrorMessage(cause: unknown): string {
 }
 
 .attachment-list-shell {
-  border: 1px solid var(--md-sys-color-outline-variant, var(--app-outline));
-  border-radius: 8px;
+  border: 0;
+  border-radius: 20px;
   overflow: hidden;
-  background: var(--md-sys-color-surface-container-lowest, var(--app-surface));
+  background: var(--md-sys-color-surface-container-low, var(--app-surface));
 }
 
 .attachment-list-heading {
-  min-height: 64px;
+  min-height: 56px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1025,15 +1030,14 @@ function transferErrorMessage(cause: unknown): string {
   list-style: none;
   margin: 0;
   padding: 0;
-  border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline));
 }
 
 .provider-attachment-row + .provider-attachment-row {
-  border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline));
+  border-top: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, var(--app-outline)) 55%, transparent);
 }
 
 .attachment-row-main {
-  min-height: 72px;
+  min-height: 68px;
   display: grid;
   grid-template-columns: 40px minmax(0, 1fr) auto;
   align-items: center;
@@ -1045,11 +1049,11 @@ function transferErrorMessage(cause: unknown): string {
 .attachment-file-icon {
   width: 40px;
   height: 40px;
-  border-radius: 8px;
+  border-radius: 999px;
   display: grid;
   place-items: center;
-  color: var(--app-primary);
-  background: var(--md-sys-color-surface-container-high, var(--app-surface-high));
+  color: var(--md-sys-color-on-secondary-container, var(--app-primary));
+  background: var(--md-sys-color-secondary-container, var(--app-surface-high));
 }
 
 .attachment-file-icon m3e-icon {
@@ -1076,7 +1080,6 @@ function transferErrorMessage(cause: unknown): string {
 }
 
 .attachment-transfer-panel {
-  border-top: 1px solid var(--md-sys-color-primary, var(--app-primary));
   display: grid;
   grid-template-columns: 32px minmax(0, 1fr) auto;
   align-items: start;
@@ -1088,8 +1091,8 @@ function transferErrorMessage(cause: unknown): string {
 
 .attachment-transfer-panel > m3e-icon {
   --m3e-icon-size: 20px;
-  width: 32px;
-  height: 32px;
+  box-sizing: content-box;
+  padding: 6px;
   display: grid;
   place-items: center;
 }
@@ -1147,8 +1150,8 @@ function transferErrorMessage(cause: unknown): string {
 
 .attachment-transfer-content > p m3e-icon {
   --m3e-icon-size: 20px;
-  width: 24px;
-  height: 24px;
+  box-sizing: content-box;
+  padding: 2px;
   display: grid;
   place-items: center;
 }
@@ -1160,7 +1163,6 @@ function transferErrorMessage(cause: unknown): string {
 }
 
 .attachment-delete-confirmation {
-  border-top: 1px solid var(--md-sys-color-error, #ba1a1a);
   display: grid;
   grid-template-columns: 32px minmax(0, 1fr) auto;
   align-items: center;
@@ -1172,8 +1174,8 @@ function transferErrorMessage(cause: unknown): string {
 
 .attachment-delete-confirmation > m3e-icon {
   --m3e-icon-size: 20px;
-  width: 32px;
-  height: 32px;
+  box-sizing: content-box;
+  padding: 6px;
   display: grid;
   place-items: center;
 }
@@ -1186,7 +1188,6 @@ function transferErrorMessage(cause: unknown): string {
 
 .attachment-empty {
   min-height: 104px;
-  border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline));
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1201,7 +1202,6 @@ function transferErrorMessage(cause: unknown): string {
 }
 
 .attachment-more {
-  border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline));
   display: flex;
   justify-content: center;
   padding: 4px 12px;

@@ -1,3 +1,5 @@
+import { serializeAssertionExtensions } from './assertion-extensions';
+import { serializeRegistrationPrf } from './registration-prf';
 import { publicKeyCredential } from "./credential-response";
 import { OPEN_SHADOW_ROOT_EVENT } from "../content/shadow-bridge";
 import { requestedPasskeyExtensionNames, shouldInterceptPasskeyCreate, shouldInterceptPasskeyGet } from "./interception-policy";
@@ -34,13 +36,14 @@ if (navigator.credentials && !(navigator.credentials as CredentialsContainer & {
       extensionNames,
       algorithms: pk.pubKeyCredParams.map((param) => param.alg)
     })) return nativeCreate(options);
+    const prf = serializeRegistrationPrf(pk.extensions?.prf);
     try {
       const result = await bridge({
         operation: "create", challenge: encode(pk.challenge), rpId: pk.rp.id, rpName: pk.rp.name,
         userId: encode(pk.user.id), userName: pk.user.name, userDisplayName: pk.user.displayName,
         algorithms: pk.pubKeyCredParams.map((param) => param.alg), excludeCredentialIds: (pk.excludeCredentials || []).map((item) => encode(item.id)),
         discoverable: selection?.residentKey === "required" || selection?.residentKey === "preferred" || selection?.requireResidentKey === true,
-        userVerificationRequired: selection?.userVerification !== "discouraged", credProps: Boolean(pk.extensions?.credProps), timeoutMs: normalizeTimeout(pk.timeout)
+        userVerificationRequired: selection?.userVerification !== "discouraged", credProps: Boolean(pk.extensions?.credProps), prf, timeoutMs: normalizeTimeout(pk.timeout)
       }, normalizeTimeout(pk.timeout), (options as CredentialCreationOptions & { signal?: AbortSignal }).signal);
       return publicKeyCredential(result);
     } catch (error) {
@@ -62,7 +65,7 @@ if (navigator.credentials && !(navigator.credentials as CredentialsContainer & {
       externalOnly
     })) return nativeGet(options);
     try {
-      const result = await bridge({ operation: "get", challenge: encode(pk.challenge), rpId: pk.rpId, allowCredentialIds: allow.map((item) => encode(item.id)), userVerification: pk.userVerification, timeoutMs: normalizeTimeout(pk.timeout) }, normalizeTimeout(pk.timeout), (options as CredentialRequestOptions & { signal?: AbortSignal }).signal);
+      const result = await bridge({ operation: "get", challenge: encode(pk.challenge), rpId: pk.rpId, allowCredentialIds: allow.map((item) => encode(item.id)), extensions: serializeAssertionExtensions(pk.extensions, allow.map(item => encode(item.id))), userVerification: pk.userVerification, timeoutMs: normalizeTimeout(pk.timeout) }, normalizeTimeout(pk.timeout), (options as CredentialRequestOptions & { signal?: AbortSignal }).signal);
       return publicKeyCredential(result);
     } catch (error) {
       if (error instanceof DOMException && error.name === "NotSupportedError") return nativeGet(options);

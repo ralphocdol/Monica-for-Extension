@@ -40,6 +40,8 @@
   --app-shape-dialog: 16px;
   --app-icon-small: 20px;
   --app-icon-medium: 24px;
+  /* Each Material Symbol uses a square of one em; controls can inherit a different icon size. */
+  --m3e-icon-size: var(--app-icon-medium);
   --motion-fast: 140ms;
   --motion-medium: 240ms;
   --motion-ease: cubic-bezier(0.2, 0, 0, 1);
@@ -110,7 +112,7 @@ input:focus-visible,
 select:focus-visible,
 textarea:focus-visible,
 a:focus-visible,
-[tabindex]:focus-visible {
+[tabindex]:focus-visible:not(:where(m3e-filter-chip:defined)) {
   outline: 3px solid var(--app-primary);
   outline-offset: 3px;
 }
@@ -187,16 +189,6 @@ m3e-card > [slot="content"] {
 
 m3e-button {
   white-space: nowrap;
-}
-
-m3e-icon {
-  --m3e-icon-size: var(--app-icon-medium);
-  display: inline-grid;
-  width: var(--app-icon-medium);
-  height: var(--app-icon-medium);
-  place-items: center;
-  line-height: 1;
-  vertical-align: middle;
 }
 
 m3e-icon-button {
@@ -298,17 +290,18 @@ m3e-icon-button {
 
 .auth-action-picker button {
   min-height: 40px;
-  border: 1px solid var(--md-sys-color-outline-variant, var(--app-outline));
+  border: 0;
   border-radius: 12px;
-  background: var(--md-sys-color-surface, var(--app-surface));
+  background: var(--md-sys-color-surface-container-high, var(--app-surface));
   color: inherit;
   font: inherit;
   cursor: pointer;
 }
 
 .auth-action-picker button.selected {
-  border-color: var(--md-sys-color-primary, var(--app-primary));
   background: var(--md-sys-color-secondary-container, var(--app-surface-container));
+  color: var(--md-sys-color-on-secondary-container, var(--app-text));
+  font-weight: 600;
 }
 
 .first-run-actions {
@@ -358,10 +351,6 @@ m3e-icon-button {
   width: 100%;
 }
 
-.login-card .security-note {
-  border: 1px solid var(--md-sys-color-outline-variant, var(--app-outline));
-  background: transparent;
-}
 
 .stack {
   display: grid;
@@ -824,7 +813,7 @@ main {
 .filter-dialog .filter-chip-row m3e-button { max-width: 100%; --m3e-button-container-height: 40px; }
 .filter-scope-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .filter-scope-fields > .field { min-width: 0; width: 100%; margin: 0; }
-.filter-dialog > footer { flex-wrap: wrap; border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
+.filter-dialog > footer { flex-wrap: wrap; background: var(--md-sys-color-surface-container); }
 .filter-footer-actions { display: flex; gap: 8px; flex: none; margin-inline-start: auto; max-width: 100%; }
 .filter-result-count { flex: 1 1 auto; margin: 0; color: var(--app-muted); font-size: .8125rem; overflow-wrap: anywhere; }
 @media (max-width: 580px) {
@@ -840,11 +829,11 @@ main {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  border: 1px solid var(--md-sys-color-outline, var(--app-outline));
-  border-radius: 8px;
+  border: 0;
+  border-radius: 999px;
   padding: 0 10px;
   color: var(--md-sys-color-on-surface-variant, var(--app-muted));
-  background: var(--md-sys-color-surface-container-low, var(--app-surface));
+  background: var(--md-sys-color-surface-container-high, var(--app-surface));
 }
 
 .folder-filter m3e-icon { --m3e-icon-size: 18px; }
@@ -968,15 +957,14 @@ tbody tr:hover td {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  border: 1px solid color-mix(in srgb, var(--app-muted) 22%, transparent);
   border-radius: var(--app-shape-card);
   padding: 12px;
   background: color-mix(in srgb, var(--app-surface) 88%, var(--app-bg));
-  transition: border-color var(--motion-fast) var(--motion-ease), transform var(--motion-fast) var(--motion-ease);
+  transition: background-color var(--motion-fast) var(--motion-ease), transform var(--motion-fast) var(--motion-ease);
 }
 
 .item-card:hover {
-  border-color: color-mix(in srgb, var(--app-primary) 45%, transparent);
+  background: var(--app-surface-high);
   transform: translateY(-1px);
 }
 
@@ -1150,8 +1138,8 @@ tr.row-clickable:focus-within td {
 }
 
 .mini-row m3e-icon {
-  width: 32px;
-  height: 32px;
+  box-sizing: content-box;
+  padding: 4px;
   border-radius: var(--app-shape-card);
   display: grid;
   place-items: center;
@@ -1673,4 +1661,10 @@ tr.row-clickable:focus-within td {
     scroll-behavior: auto !important;
     transition-duration: 1ms !important;
   }
+}
+
+@media (forced-colors: active) {
+  .auth-action-picker button { border: 1px solid ButtonText; }
+  .auth-action-picker button.selected { border-color: Highlight; color: Highlight; }
+  .folder-filter { border: 1px solid ButtonText; }
 }

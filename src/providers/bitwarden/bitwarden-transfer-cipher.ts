@@ -7,15 +7,16 @@ import { bitwardenRemovalSnapshotSha256 } from './bitwarden-project-removal-tran
 import { inspectPasskeyKey } from '../../passkey/capability';
 import { normalizeCredentialId } from '../../passkey/source-policy';
 import { PROJECT_CREDENTIAL_FIELD, rebaseProjectCredentialFields } from '../../core/project-credentials';
+import { encryptBitwardenUriChecksum } from './bitwarden-cipher-protocol';
 
 export const BITWARDEN_TRANSFER_MARKER = 'monica.cipher-transfer.v1';
 const MAX_JSON_BYTES = 8 * 1024 * 1024;
 const MAX_NODES = 50_000;
-const serverFields = new Set(['id', 'object', 'creationDate', 'revisionDate', 'lastKnownRevisionDate', 'edit', 'viewPassword', 'organizationUseTotp']);
+const serverFields = new Set(['id', 'object', 'creationDate', 'revisionDate', 'lastKnownRevisionDate', 'encryptedFor', 'edit', 'viewPassword', 'organizationUseTotp']);
 const known: Record<string, Set<string>> = Object.fromEntries(Object.entries({
   root: ['id', 'object', 'type', 'name', 'notes', 'favorite', 'reprompt', 'key', 'organizationId', 'collectionIds', 'folderId', 'fields',
     'login', 'card', 'identity', 'secureNote', 'sshKey', 'attachments', 'passwordHistory', 'archivedDate', 'deletedDate',
-    'creationDate', 'revisionDate', 'lastKnownRevisionDate', 'edit', 'viewPassword', 'organizationUseTotp'],
+    'creationDate', 'revisionDate', 'lastKnownRevisionDate', 'encryptedFor', 'edit', 'viewPassword', 'organizationUseTotp'],
   login: ['username', 'password', 'totp', 'uris', 'fido2Credentials', 'passwordRevisionDate', 'autofillOnPageLoad'],
   fields: ['name', 'value', 'type', 'linkedId'], uris: ['uri', 'match', 'uriChecksum'],
   fido2Credentials: ['credentialId', 'keyType', 'keyAlgorithm', 'keyCurve', 'keyValue', 'rpId', 'rpName', 'counter', 'userHandle', 'userName', 'userDisplayName', 'discoverable', 'creationDate'],
@@ -167,6 +168,20 @@ export async function prepareBitwardenTransferCipher(input: {
       ids.add(raw.id); attachments.push({ sourceAttachmentId: raw.id, fileName });
     }
     const payload = object(await rewrite(content(source), sourceKey, targetKey));
+    // Every new copy has a per-Cipher key, which enables URI checksum validation
+    // in official clients, including copies of legacy account-key Ciphers.
+    // Do this before hashing/persisting the plan; attempted plans stay immutable.
+    if (payload.login != null) {
+      const login = object(payload.login);
+      if (login.uris != null && !Array.isArray(login.uris)) throw invalid();
+      for (const value of (login.uris || []) as unknown[]) {
+        const row = object(value);
+        if (row.uri == null) continue;
+        if (typeof row.uri !== 'string' || !row.uri.startsWith('2.')) throw invalid();
+        const uri = await decryptBitwardenString(row.uri, targetKey);
+        row.uriChecksum = await encryptBitwardenUriChecksum(uri, targetKey, row.uriChecksum);
+      }
+    }
     if (sourceLogin?.passwordGroupId && input.targetProjectId) {
       const rebased = rebaseProjectCredentialFields(sourceLogin.customFields, input.targetProjectId)
         .find(row => row.name === PROJECT_CREDENTIAL_FIELD);

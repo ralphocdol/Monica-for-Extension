@@ -1,13 +1,14 @@
+import { launchTestContext } from './fixtures/edge';
 import { chooseOption } from "./fixtures/material";
 import AxeBuilder from "@axe-core/playwright";
-import { chromium, expect, test, type BrowserContext } from "@playwright/test";
+import { expect, test, type BrowserContext } from "@playwright/test";
 import path from "node:path";
 
 test("generator preferences persist across remounts and reloads", async ({}, testInfo) => {
   const extensionPath = path.resolve("dist");
   let context: BrowserContext | undefined;
   try {
-    context = await chromium.launchPersistentContext(testInfo.outputPath("generator-preferences-profile"), { channel: "chromium", headless: true, locale: "zh-CN", viewport: { width: 1280, height: 900 }, args: [`--disable-extensions-except=${extensionPath}`, `--load-extension=${extensionPath}`] });
+    context = await launchTestContext(testInfo.outputPath("generator-preferences-profile"), { channel: "chromium", headless: true, locale: "zh-CN", viewport: { width: 1280, height: 900 }, args: [`--disable-extensions-except=${extensionPath}`, `--load-extension=${extensionPath}`] });
     const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker");
     const page = await context.newPage();
     await page.goto(`chrome-extension://${new URL(worker.url()).host}/index.html`);
@@ -15,6 +16,13 @@ test("generator preferences persist across remounts and reloads", async ({}, tes
     await page.reload();
 
     await page.getByRole("button", { name: "生成器" }).click();
+    await expect(page.getByLabel("数字最少数量")).not.toBeVisible();
+    await page.locator('.generator-advanced [slot="header"]').click();
+    await expect(page.getByLabel("数字最少数量")).toBeVisible();
+    await page.getByLabel("数字最少数量").fill("0");
+    await expect(page.locator('.generator-advanced [slot="header"]')).toContainText('已自定义');
+    await page.getByLabel("数字最少数量").fill("1");
+    await expect(page.locator('.generator-advanced [slot="header"]')).not.toContainText('已自定义');
     await page.getByLabel("大写字母", { exact: true }).uncheck();
     await page.getByLabel("小写字母", { exact: true }).uncheck();
     await page.getByLabel("符号", { exact: true }).uncheck();
@@ -28,6 +36,7 @@ test("generator preferences persist across remounts and reloads", async ({}, tes
     await expect(page.locator(".generator-result output")).toHaveText(/^\d{9}$/);
 
     await page.getByRole("tab", { name: "单词" }).click();
+    await page.locator('.generator-advanced [slot="header"]').click();
     await page.getByLabel("附加数字", { exact: true }).uncheck();
     await page.getByLabel("首字母大写", { exact: true }).check();
     await page.getByLabel("自定义分隔符").fill("-");

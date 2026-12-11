@@ -6,6 +6,7 @@ import { computed, nextTick, onMounted, ref } from "vue";
 import type { ProviderAccount } from "../core/model";
 import type { KeePassGroupMutationResult, KeePassGroupSummary } from "../providers/keepass/keepass-groups";
 import { vaultClient } from "../runtime/client";
+import M3eIconBadge from "./M3eIconBadge.vue";
 
 const props = defineProps<{ provider: ProviderAccount }>();
 const emit = defineEmits<{
@@ -262,15 +263,18 @@ function errorMessage(cause: unknown): string {
 <template>
   <div class="modal-backdrop keepass-groups-backdrop" role="presentation" @mousedown.self="closeDialog">
     <section ref="dialogRoot" class="editor-dialog keepass-groups-dialog" role="dialog" aria-modal="true" aria-labelledby="keepass-groups-title">
-      <header>
-        <div>
-          <h2 id="keepass-groups-title">{{ tr('KeePass 分组 · {0}', { 0: provider.name }) }}</h2>
-          <p>{{ tr('分组层级保存在当前 KDBX 会话中；完成后需要导出文件。UUID、条目、历史、附件和未知元数据保持在原生分组树中。') }}</p>
+      <header class="kp-dialog-header">
+        <div class="kp-dialog-heading">
+          <M3eIconBadge tone="tertiary" size="44px" icon-size="22px" :animate-on-hover="false" aria-hidden="true">
+            <m3e-icon name="folder_managed" />
+          </M3eIconBadge>
+          <div class="kp-dialog-title-copy">
+            <h2 id="keepass-groups-title">{{ tr('KeePass 分组 · {0}', { 0: provider.name }) }}</h2>
+            <p>{{ tr('更改分组后，请导出 KDBX 保存更改。') }}</p>
+          </div>
         </div>
         <m3e-icon-button data-dialog-close :aria-label="tr('关闭 KeePass 分组管理')" :disabled="interactionLocked" @click="closeDialog"><m3e-icon name="close"></m3e-icon></m3e-icon-button>
       </header>
-
-      <div class="keepass-groups-boundary"><m3e-icon name="encrypted"></m3e-icon><span>{{ tr('分组接口仅允许管理页调用；Popup 与网页内容脚本无法读取 KDBX 分组名称或结构。') }}</span></div>
 
       <m3e-tabs variant="primary" stretch class="keepass-tabs" :aria-label="tr('KeePass 分组范围')">
         <m3e-tab :selected.prop="tab === 'active'" @input="tab = 'active'; clearSelection()"><m3e-icon slot="icon" name="folder"></m3e-icon><span>{{ tr('分组') }}</span><small>{{ activeGroups.length }}</small></m3e-tab>
@@ -334,45 +338,44 @@ function errorMessage(cause: unknown): string {
 </template>
 
 <style scoped>
-.keepass-groups-dialog { width: min(100%, 780px); overflow-x: hidden; }
+.keepass-groups-dialog { width: min(100%, 780px); overflow-x: hidden; border-radius: 28px; }
 .keepass-groups-dialog :deep(m3e-icon) { --m3e-icon-size: 20px; }
 .keepass-groups-dialog :deep(m3e-icon-button) { --m3e-icon-button-icon-size: 20px; }
 .keepass-groups-dialog :deep(m3e-button) { --m3e-button-icon-size: 20px; min-height: 44px; }
 .keepass-groups-dialog > header, .keepass-groups-dialog > header > div { min-width: 0; overflow-x: clip; }
-.keepass-groups-boundary, .keepass-groups-warning, .keepass-groups-error { min-height: 48px; border-radius: 8px; display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; gap: 10px; padding: 10px 12px; margin-bottom: 12px; line-height: 1.5; }
-.keepass-groups-boundary { color: var(--md-sys-color-on-secondary-container, var(--app-text)); background: var(--md-sys-color-secondary-container, var(--app-selected)); }
-.keepass-groups-warning, .keepass-groups-error { color: var(--md-sys-color-on-error-container, var(--app-text)); background: var(--md-sys-color-error-container, var(--app-surface-high)); }
-.keepass-groups-error { border: 1px solid var(--md-sys-color-error, var(--app-primary)); }
+.kp-dialog-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.kp-dialog-heading { display: flex; align-items: flex-start; gap: 14px; min-width: 0; flex: 1 1 auto; }
+.kp-dialog-title-copy { min-width: 0; }
+.kp-dialog-title-copy h2 { margin: 0; font-size: 1.25rem; line-height: 1.3; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.kp-dialog-title-copy p { margin: 4px 0 0; font-size: 0.84375rem; line-height: 1.45; color: var(--md-sys-color-on-surface-variant, var(--app-muted)); overflow-wrap: anywhere; }
+.keepass-groups-warning, .keepass-groups-error { min-height: 44px; border-radius: 16px; display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; gap: 10px; padding: 10px 14px; margin-bottom: 12px; line-height: 1.5; color: var(--md-sys-color-on-error-container, var(--app-text)); background: var(--md-sys-color-error-container, var(--app-surface-high)); }
 .keepass-groups-toolbar { min-width: 0; display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
-.keepass-groups-toolbar label { min-width: 0; min-height: 44px; flex: 1 1 auto; border: 1px solid var(--md-sys-color-outline, var(--app-outline)); border-radius: 8px; display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; gap: 8px; padding: 0 12px; background: var(--md-sys-color-surface-container-lowest, var(--app-surface)); }
-.keepass-groups-toolbar input { min-width: 0; min-height: 42px; border: 0; outline: 0; color: var(--app-text); background: transparent; font: inherit; }
-.keepass-group-create { border: 1px solid var(--md-sys-color-primary, var(--app-primary)); border-radius: 8px; display: grid; grid-template-columns: 40px repeat(2, minmax(0, 1fr)); align-items: end; gap: 12px; padding: 12px; margin-bottom: 12px; background: var(--md-sys-color-primary-container, var(--app-selected)); }
-.keepass-group-form-icon, .keepass-group-icon { width: 40px; height: 40px; border-radius: 8px; display: grid; place-items: center; color: var(--app-primary); background: var(--md-sys-color-surface-container-high, var(--app-surface-high)); }
-.keepass-group-icon.recycle { color: var(--md-sys-color-error, var(--app-primary)); }
-.keepass-group-create label, .keepass-group-action-form label { min-width: 0; display: grid; gap: 6px; font-weight: 600; }
-.keepass-group-create input, .keepass-group-create select, .keepass-group-action-form input, .keepass-group-action-form select { width: 100%; min-width: 0; min-height: 44px; border: 1px solid var(--md-sys-color-outline, var(--app-outline)); border-radius: 8px; padding: 8px 12px; color: var(--app-text); background: var(--md-sys-color-surface-container-lowest, var(--app-surface)); font: inherit; }
+.keepass-groups-toolbar m3e-form-field { flex: 1 1 auto; min-width: 0; }
+.keepass-group-create { border: 0; border-radius: 20px; display: grid; grid-template-columns: 40px repeat(2, minmax(0, 1fr)); align-items: end; gap: 12px; padding: 14px 16px; margin-bottom: 12px; background: var(--md-sys-color-surface-container-low, var(--app-selected)); }
+.keepass-group-form-icon, .keepass-group-icon { width: 40px; height: 40px; border-radius: 999px; display: grid; place-items: center; color: var(--md-sys-color-on-secondary-container, var(--app-primary)); background: var(--md-sys-color-secondary-container, var(--app-surface-high)); }
+.keepass-group-icon.recycle { color: var(--md-sys-color-on-error-container, var(--app-primary)); background: var(--md-sys-color-error-container, var(--app-surface-high)); }
+.keepass-group-create m3e-form-field, .keepass-group-action-form m3e-form-field { width: 100%; min-width: 0; }
 .keepass-group-create > div, .keepass-group-action-form > div, .keepass-group-delete-confirmation > div { grid-column: 2 / -1; display: flex; justify-content: flex-end; gap: 8px; }
 .keepass-groups-status { min-height: 24px; margin: 0 0 8px; color: var(--md-sys-color-on-surface-variant, var(--app-muted)); }
-.keepass-groups-list-shell { border: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); border-radius: 8px; overflow: hidden; background: var(--md-sys-color-surface-container-lowest, var(--app-surface)); }
-.keepass-groups-list-heading { min-height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px 10px 16px; }
+.keepass-groups-list-shell { border: 0; border-radius: 20px; overflow: hidden; background: var(--md-sys-color-surface-container-low, var(--app-surface)); }
+.keepass-groups-list-heading { min-height: 56px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px 10px 16px; }
 .keepass-groups-list-heading > div, .keepass-group-copy, .keepass-group-delete-confirmation > span { min-width: 0; display: grid; gap: 2px; }
 .keepass-groups-list-heading small, .keepass-group-copy small, .keepass-group-detail p, .keepass-group-action-form small, .keepass-group-delete-confirmation small { color: var(--md-sys-color-on-surface-variant, var(--app-muted)); overflow-wrap: anywhere; }
-.keepass-groups-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
-.keepass-groups-list > li + li { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
+.keepass-groups-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; padding-inline: 8px; }
 .keepass-group-row { min-width: 0; width: 100%; --m3e-list-item-two-line-height: 72px; }
 .keepass-group-row > strong { font-weight: 500; overflow-wrap: anywhere; }
 .keepass-group-row.selected {  --m3e-list-item-container-color: var(--md-sys-color-secondary-container, var(--app-selected));  }
 .keepass-group-copy strong { overflow-wrap: anywhere; }
 .keepass-group-state { max-width: 120px; color: var(--md-sys-color-on-surface-variant, var(--app-muted)); text-align: right; overflow-wrap: anywhere; }
-.keepass-group-detail { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); display: grid; gap: 12px; padding: 12px 16px; background: var(--md-sys-color-surface-container-low, var(--app-surface)); }
+.keepass-group-detail { border-top: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, var(--app-outline)) 55%, transparent); display: grid; gap: 12px; padding: 12px 16px; background: var(--md-sys-color-surface-container, var(--app-surface)); }
 .keepass-group-detail p { margin: 0; line-height: 1.5; }
 .keepass-group-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .keepass-group-delete-action, .keepass-group-confirm-delete { color: var(--md-sys-color-error, var(--app-primary)); }
 .keepass-group-action-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 12px; }
 .keepass-group-action-form > div { grid-column: auto; }
-.keepass-group-delete-confirmation { border: 1px solid var(--md-sys-color-error, var(--app-primary)); border-radius: 8px; display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px; color: var(--md-sys-color-on-error-container, var(--app-text)); background: var(--md-sys-color-error-container, var(--app-surface-high)); }
-.keepass-groups-empty { min-height: 104px; border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); display: flex; align-items: center; justify-content: center; gap: 8px; padding: 16px; color: var(--md-sys-color-on-surface-variant, var(--app-muted)); text-align: center; }
-.keepass-groups-more { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); display: flex; justify-content: center; padding: 4px 12px; }
+.keepass-group-delete-confirmation { border: 0; border-radius: 16px; display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px 14px; color: var(--md-sys-color-on-error-container, var(--app-text)); background: var(--md-sys-color-error-container, var(--app-surface-high)); }
+.keepass-groups-empty { min-height: 104px; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 16px; color: var(--md-sys-color-on-surface-variant, var(--app-muted)); text-align: center; }
+.keepass-groups-more { display: flex; justify-content: center; padding: 4px 12px; }
 .keepass-groups-dialog > footer { min-height: 60px; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-top: 12px; color: var(--md-sys-color-on-surface-variant, var(--app-muted)); }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 @media (max-width: 700px) {

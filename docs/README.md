@@ -1,6 +1,6 @@
 # Monica Extension 文档索引
 
-`docs/` 全部 329 篇文档的分类索引。常青参考是维护与发版随时查阅的入口；编号过程记录（316–321 等阶段标记）按主题归组，保留原始决策与验证细节；历史开发记录（`RELEASE-0.1.36`–`0.1.45`）与验证记录（`VALIDATION-0.1.24`–`0.1.45`）已分别归档至 `releases/` 与 `verification/`。
+`docs/` 全部 362 篇文档的分类索引。常青参考是维护与发版随时查阅的入口；编号过程记录（316–321 等阶段标记）按主题归组，保留原始决策与验证细节；历史开发记录（`RELEASE-0.1.36`–`0.1.45`）与验证记录（`VALIDATION-0.1.24`–`0.1.45`）已分别归档至 `releases/` 与 `verification/`。
 
 > 机器可检索的解决方案库位于 `docs/solutions/`（YAML frontmatter：`module`、`tags`、`problem_type`）；共享领域词汇见仓库根 `CONCEPTS.md`。
 >
@@ -13,7 +13,7 @@
 - [ANDROID_BACKUP_COMPATIBILITY.md](ANDROID_BACKUP_COMPATIBILITY.md) — Android WebDAV 备份格式兼容契约：功能组状态矩阵、字段保留要求与验收证据，改备份编解码时核对。
 - [ARCHITECTURE.md](ARCHITECTURE.md) — 信任边界、加密信封、后台/内容脚本数据流等核心架构约定；排查填充、锁定、帧校验或加解密行为时先查此篇。
 - [BITWARDEN_INTEROPERABILITY.md](BITWARDEN_INTEROPERABILITY.md) — Bitwarden/Vaultwarden 服务端合同验收差异清单；跑互操作测试或改同步协议时核对。
-- [CLI-INTEGRATION.md](CLI-INTEGRATION.md) — CLI 联动开关、本机助手安装、可管理范围与会话/回执安全边界；中英对照，接入或排查 CLI 宿主时查。
+- [CLI-INTEGRATION.md](CLI-INTEGRATION.md) — CLI 联动移除说明、旧配置与待核对操作记录的保留边界。
 - [COMMERCIAL_ACCEPTANCE.md](COMMERCIAL_ACCEPTANCE.md) — 商业需求逐条追踪矩阵：实现/自动化证据、审计快照与已知边界；验收发布候选或核对原始需求覆盖时查。
 - [DATA_SAFETY.md](DATA_SAFETY.md) — Chrome/Edge 商店数据安全问卷的申报底稿：数据类别、传输共享与安全实践表述；提交商店或改数据行为后更新。
 - [FIREFOX.md](FIREFOX.md) — Firefox 构建、签名与附加组件 ID、本机助手及 OneDrive 回调差异，test:firefox 验证范围。
@@ -276,7 +276,7 @@ docs/design/ 的 M3E 布局草图与设计证据。
 - [RELEASE-navigation-20260914.md](development/RELEASE-navigation-20260914.md) — 0.1.37导航与编辑改版说明：直开全部项目、新增API密钥类型
 - [VALIDATION-navigation-20260914.md](development/VALIDATION-navigation-20260914.md) — 0.1.37密码库导航与编辑改版的本地开发验证记录
 
-## 发布与阶段记录（22）
+## 发布与阶段记录（24）
 
 docs/releases/ 的发行说明、changelog 与历史阶段记录。
 
@@ -290,7 +290,9 @@ docs/releases/ 的发行说明、changelog 与历史阶段记录。
 - [Monica-Extension-1.0.102.md](releases/Monica-Extension-1.0.102.md) — 1.0.102 正式版发行说明
 - [Monica-Extension-1.0.103.md](releases/Monica-Extension-1.0.103.md) — 1.0.103 正式版发行说明
 - [Monica-Extension-1.0.104.md](releases/Monica-Extension-1.0.104.md) — 1.0.104 正式版发行说明
+- [Monica-Extension-1.0.106.md](releases/Monica-Extension-1.0.106.md) — 1.0.106 Hanekawa Tsubasa 中英文发行说明
 - [Monica-Extension-1.0.105.md](releases/Monica-Extension-1.0.105.md) — 1.0.105 中英文发行说明及大库实测
+- [Monica-Extension-1.0.107.md](releases/Monica-Extension-1.0.107.md) — 1.0.107 中英文发行说明：M3E 界面、手动账号填充、Android 333 Passkey 与 Firefox 包
 - [Monica-Extension-next-changelog.md](releases/Monica-Extension-next-changelog.md) — 下一版未发布改动记录（changelog）
 - [RELEASE-0.1.36.md](releases/RELEASE-0.1.36.md) — 0.1.36 发行说明：概览、自动填充、多语言
 - [RELEASE-0.1.37.md](releases/RELEASE-0.1.37.md) — 0.1.37 公开预览版发行说明
@@ -303,7 +305,46 @@ docs/releases/ 的发行说明、changelog 与历史阶段记录。
 - [RELEASE-0.1.44.md](releases/RELEASE-0.1.44.md) — 0.1.44 本地开发阶段记录：登录项网站图标
 - [RELEASE-0.1.45.md](releases/RELEASE-0.1.45.md) — 0.1.45 本地开发阶段记录：弹窗账号列表
 
-## 验证记录（83）
+## 验证记录（114）
+
+- [autofill-form-compatibility.md](verification/autofill-form-compatibility.md) — 浏览器自动填充实测、公开页回放与 Proton 识别基准
+- [passkey-registration-prf-335.md](verification/passkey-registration-prf-335.md) — 新建 PRF、Android 335 加密备份双向验签与密码库重开
+- [passkey-android333-upgrade-20261205.md](verification/passkey-android333-upgrade-20261205.md) — Android 333 PRF/blob 兼容、Passkey 验签与 105/106 带库升级验证
+
+- [extension-ui-followup-20261205.md](verification/extension-ui-followup-20261205.md) — 紧凑绑定、详情字段与恢复副本的界面及交互验证。
+- [extension-secondary-m3e-20261205.md](verification/extension-secondary-m3e-20261205.md) — 二级页面、弹窗与账号选择窗口逐项审查和实测
+- [extension-editor-icons-20261205.md](verification/extension-editor-icons-20261205.md) — 编辑器图标重设计、主题适配与实际编辑流程验证。
+
+- [manual-autofill-20261205.md](verification/manual-autofill-20261205.md) — 无推荐项时搜索全部账号、原表单填写与可选网站关联验证
+
+- [extension-layout-20261205.md](verification/extension-layout-20261205.md) — 紧凑列表、上下文菜单、筛选与真实扩展行为验证
+
+- [extension-remaining-ui-20261205.md](verification/extension-remaining-ui-20261205.md) — 设置、生成器、密码源与钱包卡面精简及行为回归。
+- [extension-create-desktop-20261204.md](verification/extension-create-desktop-20261204.md) — 桌面风格新建页、按需内容和数据库选择器的行为与升级验证。
+- [popup-m3e-redesign-20261204.md](verification/popup-m3e-redesign-20261204.md) — 工具栏 Popup 全状态 M3E 重设计、实际弹窗布局与带库升级回归。
+
+- [extension-page-audit-20261204.md](verification/extension-page-audit-20261204.md) — Claude Code 全页面巡检、新建表单 M3E 改造及带库升级回归。
+
+- [dialog-m3e-filter-motion-20261203.md](verification/dialog-m3e-filter-motion-20261203.md) — 筛选弹窗跳动复现、M3E 编辑表单及键盘/升级回归
+
+- [vault-read-reliability-20261203.md](verification/vault-read-reliability-20261203.md) — 并发读取误报锁定的真实复现、操作队列修复与带库升级回归。
+- [vault-startup-upgrade-20261203.md](verification/vault-startup-upgrade-20261203.md) — 读取失败误显示空库、后台等待上限与 Chrome/Edge 带库升级验证。
+- [extension-m3e-20261203.md](verification/extension-m3e-20261203.md) — Claude Code 设计、圆形图标、M3E 动效及跨浏览器界面验证。
+- [user-experience-20261129.md](verification/user-experience-20261129.md) — 普通用户真实流程体验、八项改进建议及复现范围
+- [extension-completion-20261129.md](verification/extension-completion-20261129.md) — Passkey、首次 Wi-Fi、八阶段提交与最终证据边界
+- [extension-final-acceptance-20261129.md](verification/extension-final-acceptance-20261129.md) — 跨浏览器、旧配置升级与最终候选验收
+- [package-hot-path-20261129.md](verification/package-hot-path-20261129.md) — 包体与热路径优化实测
+- [passkey-lifecycle-20261129.md](verification/passkey-lifecycle-20261129.md) — Passkey 旧页面失联与操作建议验证
+- [unified-backup-20261129.md](verification/unified-backup-20261129.md) — 统一加密备份、逐来源范围及独立恢复验证。
+
+- [mdbx-conflict-review-20261129.md](verification/mdbx-conflict-review-20261129.md) — MDBX 双方比较与安全合并验收
+
+- [browser-storage-20261129.md](verification/browser-storage-20261129.md) — 浏览器 MDBX 按需加载、损坏隔离及 1k/10k、多库、100/500 MiB 测量。
+
+- [native-recovery-20261129.md](verification/native-recovery-20261129.md) — 原生只读核对、持久停止、旧版兼容及真实进程/浏览器验证。
+
+- [verification/passkey-first-wifi-20261129.md](verification/passkey-first-wifi-20261129.md) — Passkey JSON 参数修复与首次 Wi-Fi 入口、接收确认及验证边界。
+- [verification/mdbx-native-integration-20261129.md](verification/mdbx-native-integration-20261129.md) — MDBX 本地持久保存、完整草稿审阅与浏览器验证。
 
 - [bitwarden-extension-comparison-20261112.md](verification/bitwarden-extension-comparison-20261112.md) — 官方Bitwarden对照、后台摘要分页搜索与管理页按需加载。
 
@@ -379,6 +420,10 @@ docs/verification/ 的功能验证、排查与发布就绪检查。
 - [release-1.0.102.md](verification/release-1.0.102.md) — 1.0.102 正式版发布验证
 - [release-1.0.103.md](verification/release-1.0.103.md) — 1.0.103 正式版发布验证
 - [release-1.0.104.md](verification/release-1.0.104.md) — 1.0.104 正式版发布验证
+- [release-1.0.106.md](verification/release-1.0.106.md) — 1.0.106 正式包、旧库升级与 Android Passkey 互通验证
+- [bitwarden-conflict-uri-followup.md](verification/bitwarden-conflict-uri-followup.md) — Bitwarden 未确认创建防误删、重启恢复与迁移 URI 校验
+- [bitwarden-partial-sync-recovery.md](verification/bitwarden-partial-sync-recovery.md) — Bitwarden 不可读项目的队列/回执保留与账号 ID 缓存、浏览器重启验证
+- [release-1.0.107.md](verification/release-1.0.107.md) — 1.0.107 正式版、三浏览器验收与公开附件校验
 - [release-1.0.105.md](verification/release-1.0.105.md) — 1.0.105 正式版发布验证
 - [selection-bottom-20261021.md](verification/selection-bottom-20261021.md) — 底部多选操作栏布局验证
 - [sidebar-passkey-20261021.md](verification/sidebar-passkey-20261021.md) — CLI 独立导航与 Passkey 验证窗口验证

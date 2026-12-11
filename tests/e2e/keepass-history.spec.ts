@@ -1,5 +1,6 @@
+import { chooseItemAction, openItemMenu } from './fixtures/item-menu';
 import { launchTestContext } from './fixtures/edge';
-import { dialogContent } from "./fixtures/material";
+import { dialogContent, expectFixedMaterialSymbols } from "./fixtures/material";
 import { expect, test, type BrowserContext, type Download, type Locator, type Page, type TestInfo } from "@playwright/test";
 import * as kdbxweb from "kdbxweb";
 import path from "node:path";
@@ -71,7 +72,7 @@ test("KeePass history reveals one field at a time and restores a complete KDBX4.
 
     await page.getByRole("button", { name: "打开导航" }).click();
     await page.getByRole("navigation", { name: "主导航" }).getByRole("button", { name: /^登录项/ }).click();
-    const historyButton = page.getByRole("button", { name: "查看 KeePass history account 的 KeePass 历史" });
+    const historyButton = (await openItemMenu(page, 'KeePass history account')).locator('[data-context-action="history"]');
     await expectMinimumTarget(historyButton);
     await historyButton.click();
 
@@ -79,14 +80,14 @@ test("KeePass history reveals one field at a time and restores a complete KDBX4.
     await expect(dialog).toBeVisible();
     await expect(dialog).toHaveCSS("border-radius", "16px");
     await expect(dialog).toHaveCSS("background-image", "none");
-    await expect(dialog.locator(".keepass-history-list-shell")).toHaveCSS("border-radius", "8px");
-    await expect(dialog.locator(".keepass-history-detail-shell")).toHaveCSS("border-radius", "8px");
+    await expect(dialog.locator(".keepass-history-list-shell")).toHaveCSS("border-radius", "20px");
+    await expect(dialog.locator(".keepass-history-detail-shell")).toHaveCSS("border-radius", "20px");
     await expect(dialog.locator(".keepass-history-row")).toHaveCount(2);
     await expect(dialog.getByText("old-secret", { exact: true })).toHaveCount(0);
     await expect(dialog.getByText("old-unknown", { exact: true })).toHaveCount(0);
     await expectNoGradients(dialog);
     await expectNoHorizontalOverflow(dialog);
-    await expectIconsRemainFixedSize(dialog);
+    await expectFixedMaterialSymbols(dialog);
     await expectVisibleTargetsAtLeast44(dialog);
     const closeButton = dialog.locator('m3e-icon-button[aria-label="关闭 KeePass 历史"]');
     await expectCentered(closeButton, closeButton.locator("m3e-icon"));
@@ -136,12 +137,12 @@ test("KeePass history reveals one field at a time and restores a complete KDBX4.
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
     await page.getByRole("button", { name: "打开导航" }).click();
     await page.getByRole("navigation", { name: "主导航" }).getByRole("button", { name: /^登录项/ }).click();
-    await page.getByRole("button", { name: "查看 KeePass history account 的 KeePass 历史" }).click();
+    await chooseItemAction(page, 'history', 'KeePass history account');
     const lightDialog = dialogContent(page, { name: "KeePass 历史 · KeePass history account" });
     await expect(lightDialog).toHaveCSS("background-image", "none");
     await expectNoGradients(lightDialog);
     await expectNoHorizontalOverflow(lightDialog);
-    await expectIconsRemainFixedSize(lightDialog);
+    await expectFixedMaterialSymbols(lightDialog);
     await expectVisibleTargetsAtLeast44(lightDialog);
     await page.screenshot({ path: testInfo.outputPath("keepass-history-light-375-large-text.png") });
 
@@ -315,17 +316,6 @@ async function expectVisibleTargetsAtLeast44(locator: Locator): Promise<void> {
   const targets = locator.locator("m3e-button:visible, m3e-icon-button:visible, button:visible, select:visible");
   const count = await targets.count();
   for (let index = 0; index < count; index += 1) await expectMinimumTarget(targets.nth(index));
-}
-
-async function expectIconsRemainFixedSize(locator: Locator): Promise<void> {
-  const issues = await locator.evaluate((root) => [...root.querySelectorAll<HTMLElement>("m3e-icon")].flatMap((icon) => {
-    const rect = icon.getBoundingClientRect();
-    if (!rect.width || !rect.height) return [];
-    const fontSize = parseFloat(getComputedStyle(icon).fontSize);
-    const cropped = icon.scrollWidth - icon.clientWidth > 1 || icon.scrollHeight - icon.clientHeight > 1;
-    return fontSize > 24.1 || cropped ? [{ name: (icon as HTMLElement & { name?: string }).name, fontSize, width: rect.width, height: rect.height }] : [];
-  }));
-  expect(issues).toEqual([]);
 }
 
 async function expectMinimumTarget(locator: Locator): Promise<void> {

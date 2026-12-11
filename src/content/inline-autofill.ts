@@ -3,11 +3,12 @@ import type { InlineAutofillResult } from "../autofill/inline-contract";
 import { formatAutofillCredential } from "../autofill/credential-identity";
 import { getUiLocale, initializeUiLocale, tr } from "../i18n/runtime";
 import { createPromptI18n } from "./prompt-i18n";
-import { fillCredential, type FillCredentialInput } from "./dom";
+import { FIELD_LENGTH_ERROR, fillCredential, type FillCredentialInput } from "./dom";
 import { createCurrentFieldContext } from "./field-signature";
 import { loginFieldRole, loginFieldScope } from "./login-field-role";
 import { inlineMenuPosition } from "./inline-position";
 import { INLINE_AUTOFILL_STYLES } from "./inline-styles";
+import { captureManualFillTarget } from "./manual-fill-target";
 import { createMonicaLogo } from "./brand-logo";
 
 export const INLINE_AUTOFILL_HOST_ID = "monica-inline-autofill-host";
@@ -16,6 +17,7 @@ interface Handlers {
   query(sessionId: string): Promise<InlineAutofillResult>;
   fill(sessionId: string, itemId: string): Promise<unknown>;
   openManager(sessionId: string): Promise<unknown>;
+  openPicker?(sessionId: string): Promise<unknown>;
 }
 
 interface FieldSession {
@@ -36,6 +38,8 @@ export function installInlineAutofill(handlers: Handlers, rootDocument: Document
   let enabled = false;
   let disposed = false;
   let session: FieldSession | undefined;
+  let held: { id: string; input: HTMLInputElement; target: ReturnType<typeof captureManualFillTarget> } | undefined;
+  let requestingPicker = false;
   let host: HTMLElement | undefined;
   let shadow: ShadowRoot | undefined;
   let panel: HTMLElement | undefined;
@@ -58,12 +62,16 @@ export function installInlineAutofill(handlers: Handlers, rootDocument: Document
       && input.checkVisibility({ opacityProperty: true, visibilityProperty: true });
   }
 
+  function menuHasFocus() {
+    return !!host && (host.getRootNode() as Document | ShadowRoot).activeElement === host;
+  }
+
   function valid(current: FieldSession, requireInputFocus = false) {
     return !disposed && enabled && session === current && !current.consumed
       && rootDocument.visibilityState !== "hidden" && current.url === view.location.href
       && visible(current.input) && loginFieldRole(current.input, rootDocument) === current.role
       && loginFieldScope(current.input, rootDocument) === current.scope
-      && (activeInput() === current.input || !requireInputFocus && rootDocument.activeElement === host);
+      && (activeInput() === current.input || !requireInputFocus && menuHasFocus());
   }
 
   function focusInput(current: FieldSession) {
@@ -205,17 +213,35 @@ export function installInlineAutofill(handlers: Handlers, rootDocument: Document
     const open = button("open-manager");
     i18n.text(open, () => result.status === "locked" ? tr("解锁 Monica") : tr("打开 Monica"));
     open.addEventListener("click", event => { if (event.isTrusted) void act(current, () => handlers.openManager(current.id)); });
+    if (result.status === "unlocked" && handlers.openPicker) {
+      const choose = button("open-picker");
+      i18n.text(choose, () => tr("选择其他账号"));
+      choose.addEventListener("click", event => {
+        if (!event.isTrusted || !valid(current) || current.busy) return;
+        requestingPicker = true;
+        void act(current, () => handlers.openPicker!(current.id)).finally(() => { requestingPicker = false; });
+      });
+      panel.append(choose);
+    }
     panel.append(open);
     // Keep the field focused during a pointer selection; keyboard navigation remains native.
     panel.addEventListener("pointerdown", event => { if (event.isTrusted && event.button === 0) event.preventDefault(); });
     shadow.append(style, panel);
-    rootDocument.documentElement.append(host);
+    // A native modal makes its outside subtree inert, including a body-level menu.
+    let anchor: Element | null = current.input;
+    let modal: Element | null = null;
+    while (anchor && !modal) {
+      modal = anchor.closest('dialog:modal');
+      const root = anchor.getRootNode();
+      anchor = root instanceof view.ShadowRoot ? root.host : null;
+    }
+    (modal || rootDocument.documentElement).append(host);
     if (typeof host.showPopover === "function") {
       host.setAttribute("popover", "manual");
       try { host.showPopover(); } catch { /* Older engines retain the fixed-position fallback. */ }
     }
     watchPosition(current);
-    if (current.focusRequested) shadow?.querySelector<HTMLButtonElement>(".suggestion,.open-manager")?.focus();
+    if (current.focusRequested) shadow?.querySelector<HTMLButtonElement>(".suggestion,.open-picker,.open-manager")?.focus();
   }
 
   function button(className: string) {
@@ -234,12 +260,13 @@ export function installInlineAutofill(handlers: Handlers, rootDocument: Document
     try {
       await action();
       if (session === current) dismiss();
-    } catch {
+    } catch (error) {
       if (session !== current) return;
       current.busy = false;
       controls.forEach(control => { control.disabled = false; });
       const status = shadow?.querySelector<HTMLElement>(".status");
-      if (status) { status.hidden = false; status.textContent = tr("填写失败，请重新选择输入框后重试。"); }
+      if (status) { status.hidden = false; status.textContent = error instanceof Error && error.message === tr(FIELD_LENGTH_ERROR)
+        ? tr(FIELD_LENGTH_ERROR) : tr("填写失败，请重新选择输入框后重试。"); }
       schedulePosition();
     }
   }
@@ -269,12 +296,17 @@ export function installInlineAutofill(handlers: Handlers, rootDocument: Document
   function inside(event: Event) { return Boolean(host && event.composedPath().includes(host)); }
   function focus(event: FocusEvent) {
     if (restoringFocus || applying || inside(event)) return;
+    if (held) {
+      if (eventInput(event) === held.input && held.target.valid()) return;
+      held = undefined;
+    }
     const input = eventInput(event);
     if (input) void show(input);
     if (!input || session?.input !== input) dismiss();
   }
   function pointer(event: PointerEvent) {
     if (!event.isTrusted || inside(event)) return;
+    held = undefined;
     const input = eventInput(event);
     if (input === session?.input) return;
     dismiss();
@@ -285,10 +317,12 @@ export function installInlineAutofill(handlers: Handlers, rootDocument: Document
     if (input) void show(input);
   }
   function input(event: Event) {
+    if (!applying) held = undefined;
     if (!applying && eventInput(event) === session?.input) dismiss();
   }
   function key(event: KeyboardEvent) {
     if (!event.isTrusted || !enabled) return;
+    held = undefined;
     const fromMenu = inside(event);
     if (event.key === "Escape" && session) { event.preventDefault(); event.stopPropagation(); dismiss(fromMenu); return; }
     if (!fromMenu && (event.key === "Tab" || event.key === "Enter")) return dismiss();
@@ -296,21 +330,22 @@ export function installInlineAutofill(handlers: Handlers, rootDocument: Document
     const target = eventInput(event);
     if (!fromMenu && (!target || !["username", "current-password", "totp"].includes(loginFieldRole(target, rootDocument)))) return;
     event.preventDefault();
-    if (!session && target) { void show(target).then(() => { if (session?.input === target) shadow?.querySelector<HTMLButtonElement>(".suggestion,.open-manager")?.focus(); }); return; }
+    if (!session && target) { void show(target).then(() => { if (session?.input === target) shadow?.querySelector<HTMLButtonElement>(".suggestion,.open-picker,.open-manager")?.focus(); }); return; }
     if (session && !shadow) { session.focusRequested = true; return; }
-    const buttons = [...shadow?.querySelectorAll<HTMLButtonElement>(".suggestion,.open-manager") || []];
+    const buttons = [...shadow?.querySelectorAll<HTMLButtonElement>(".suggestion,.open-picker,.open-manager") || []];
     const index = buttons.findIndex(button => button === shadow?.activeElement);
     const next = index < 0 ? event.key === "ArrowDown" ? 0 : buttons.length - 1
       : (index + (event.key === "ArrowDown" ? 1 : buttons.length - 1)) % buttons.length;
     buttons[next]?.focus();
   }
-  function hide() { dismiss(Boolean(host && rootDocument.activeElement === host)); }
-  function visibility() { if (rootDocument.visibilityState === "hidden") dismiss(); }
+  function hide() { dismiss(menuHasFocus()); }
+  function invalidate() { held = undefined; hide(); }
+  function visibility() { if (rootDocument.visibilityState === "hidden") invalidate(); }
   function preferenceChanged(changes: Record<string, chrome.storage.StorageChange>, area: string) {
     if (area !== "local" || !changes[INLINE_AUTOFILL_ENABLED_KEY]) return;
     preferenceRevision++;
     enabled = inlineAutofillEnabled(changes[INLINE_AUTOFILL_ENABLED_KEY].newValue);
-    if (!enabled) dismiss();
+    if (!enabled) invalidate();
   }
   chrome.storage.onChanged.addListener(preferenceChanged);
   const revision = preferenceRevision;
@@ -329,7 +364,7 @@ export function installInlineAutofill(handlers: Handlers, rootDocument: Document
   rootDocument.addEventListener("visibilitychange", visibility);
   view.addEventListener("resize", schedulePosition);
   view.addEventListener("blur", hide);
-  view.addEventListener("pagehide", hide);
+  view.addEventListener("pagehide", invalidate);
   view.visualViewport?.addEventListener("resize", schedulePosition);
   view.visualViewport?.addEventListener("scroll", schedulePosition);
 
@@ -347,14 +382,36 @@ export function installInlineAutofill(handlers: Handlers, rootDocument: Document
       if (!current || current.id !== sessionId || !current.busy || !valid(current, true)) return { ok: false, error: "自动填充菜单已失效，请重新选择输入框。" };
       current.consumed = true;
       applying = true;
-      try { return fillCredential(current.role === "totp" ? { totpCode: credential.totpCode } : credential, rootDocument); }
-      finally { applying = false; dismiss(); }
+      try {
+        const result = fillCredential(current.role === "totp" ? { totpCode: credential.totpCode } : credential, rootDocument);
+        if (result.error === FIELD_LENGTH_ERROR) current.consumed = false; // Preflight refused before any write.
+        return result;
+      } finally { applying = false; if (current.consumed) dismiss(); }
     },
-    dismiss: hide,
+    holdForPicker(sessionId: string) {
+      const current = session;
+      if (!requestingPicker || !current || current.id !== sessionId || !current.busy || !valid(current, true)) return false;
+      held = { id: sessionId, input: current.input, target: captureManualFillTarget(current.input, rootDocument) };
+      dismiss();
+      return true;
+    },
+    pickerContext(sessionId: string) {
+      return held?.id === sessionId ? held.target.context() : Promise.resolve(undefined);
+    },
+    cancelPicker(sessionId: string) { if (held?.id === sessionId) held = undefined; },
+    applyPickerCredential(sessionId: string, credential: FillCredentialInput) {
+      const current = held;
+      held = undefined;
+      if (!current || current.id !== sessionId) return { ok: false };
+      applying = true;
+      try { return current.target.apply(credential); }
+      finally { applying = false; }
+    },
+    dismiss: invalidate,
     dispose() {
       if (disposed) return;
       disposed = true;
-      dismiss();
+      invalidate();
       chrome.storage.onChanged.removeListener(preferenceChanged);
       rootDocument.removeEventListener("focusin", focus, true);
       rootDocument.removeEventListener("pointerdown", pointer, true);
@@ -365,7 +422,7 @@ export function installInlineAutofill(handlers: Handlers, rootDocument: Document
       rootDocument.removeEventListener("visibilitychange", visibility);
       view.removeEventListener("resize", schedulePosition);
       view.removeEventListener("blur", hide);
-      view.removeEventListener("pagehide", hide);
+      view.removeEventListener("pagehide", invalidate);
       view.visualViewport?.removeEventListener("resize", schedulePosition);
       view.visualViewport?.removeEventListener("scroll", schedulePosition);
     }

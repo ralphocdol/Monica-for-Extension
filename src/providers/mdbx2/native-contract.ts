@@ -150,6 +150,11 @@ export type Mdbx2NativeMethod =
   | "object.restoreBatch"
   | "object.delete"
   | "object.batch"
+  | "object.localCapabilities"
+  | "object.localBatch"
+  | "object.localQuery"
+  | "object.localStop"
+  | "object.localAcknowledge"
   | "object.operation.status"
   | "object.operation.resolve"
   | "history.list"
@@ -164,6 +169,8 @@ export type Mdbx2NativeMethod =
   | "snapshot.restore"
   | "conflict.list"
   | "conflict.resolve"
+  | "conflict.review"
+  | "conflict.resolveReviewed"
   | "attachment.list"
   | "attachment.read.begin"
   | "attachment.read.chunk"
@@ -767,6 +774,15 @@ export interface Mdbx2ObjectBatchResult {
   items: Mdbx2ObjectMutationResult[];
 }
 
+export type Mdbx2LocalBatchResult = { version: 1; vaultId: string; scope: string; operationId: string } & (
+  { outcome: 'rejected'; result?: undefined } |
+  { outcome: 'committed' | 'unchanged'; result: Mdbx2ObjectBatchResult }
+);
+
+export type Mdbx2LocalQueryResult = Mdbx2LocalBatchResult
+  | { version: 1; vaultId: string; scope: string; operationId: string; outcome: 'prepared' }
+  | { version: 1; vaultId: string; scope: string; operationId?: undefined; outcome: 'unrecorded' | 'retired' };
+
 export type Mdbx2ObjectOperationStatus =
   | { known: false; committed: false }
   | { known: true; committed: false }
@@ -910,6 +926,29 @@ export interface Mdbx2SnapshotRestoreResult {
 }
 
 export type Mdbx2ConflictResolutionChoice = "local-wins" | "incoming-wins";
+
+export interface Mdbx2ConflictReview {
+  version: 1;
+  conflictId: string;
+  objectId: string;
+  token: string;
+  fields: { id: string; localJson: string | null; incomingJson: string | null; mergeable: boolean }[];
+  canMerge: boolean;
+  canKeepBoth: boolean;
+}
+export interface Mdbx2ConflictDecision {
+  operationId: string;
+  conflictId: string;
+  token: string;
+  choice: Mdbx2ConflictResolutionChoice | 'merge' | 'keep-both';
+  incomingFields: string[];
+}
+export interface Mdbx2ReviewedConflictResult {
+  resolved: true;
+  alreadyResolved: boolean;
+  conflictId: string;
+  duplicateObjectId: string | null;
+}
 
 export interface Mdbx2ConflictSummary {
   conflictId: string;

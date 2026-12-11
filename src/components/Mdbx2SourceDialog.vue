@@ -1,8 +1,10 @@
 <script setup lang="ts">
+import MdbxConflictReview from './MdbxConflictReview.vue';
+import M3eIconBadge from './M3eIconBadge.vue';
 import { materialSelectTag, materialOptionTag } from "../lib/material-controls";
 import { tr, locale } from '../i18n';
 
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import type { ProviderAccount } from "../core/model";
 import {
   MDBX2_MAX_COLLECTION_TITLE_BYTES,
@@ -117,6 +119,12 @@ const activeProvider = ref<ProviderAccount | undefined>(props.provider);
 const providerId = ref(props.provider?.id || "");
 const hostStatus = ref<Mdbx2HostStatus | null>(props.hostStatus || null);
 const runtimeStatus = ref<Mdbx2VaultRuntimeStatus | undefined>(props.runtimeStatus);
+watch(() => props.runtimeStatus, status => {
+  if (status && status.vaultHandle === runtimeStatus.value?.vaultHandle) {
+    runtimeStatus.value = status;
+    if (!status.open) clearConflicts();
+  }
+});
 const syncStatus = ref<Mdbx2ManagerSyncStatus | undefined>(props.syncStatus);
 const vaultDiagnostics = ref<Mdbx2VaultDiagnosticsReport | undefined>();
 const diagnosticsBusy = ref(false);
@@ -138,6 +146,8 @@ const healthRepairRecovery = ref<HealthRepairRecoveryState>("");
 const collectionPanel = ref<HTMLElement | null>(null);
 const snapshotPanel = ref<HTMLElement | null>(null);
 const historyPanel = ref<HTMLElement | null>(null);
+type Mdbx2ManageTab = "connection-settings" | "data" | "history" | "diagnostics";
+const manageTab = ref<Mdbx2ManageTab>("connection-settings");
 const vaultTiga = ref<Mdbx2VaultTigaPosture | undefined>();
 const tigaBusy = ref(false);
 const tigaError = ref("");
@@ -174,7 +184,7 @@ const confirmHistoryRevertButton = ref<HTMLElement | null>(null);
 const conflictItems = ref<Mdbx2ConflictSummary[]>([]);
 const conflictCursor = ref<string | undefined>();
 const conflictLoaded = ref(false);
-const conflictBusy = ref<"" | "list" | "resolve">("");
+const conflictBusy = ref<"" | "list" | "review" | "resolve">("");
 const conflictError = ref("");
 const selectedConflictId = ref("");
 const pendingConflictResolution = ref<PendingConflictResolution | undefined>();
@@ -510,12 +520,16 @@ async function activateHealthGuidance(action: Mdbx2HealthGuidanceAction) {
   }
 
   if (action === "attachments") {
+    manageTab.value = "diagnostics";
+    await nextTick();
     if (diagnosticsDetails.value) diagnosticsDetails.value.open = true;
     await nextTick();
     focusGuidanceTarget(diagnosticsAttachmentTarget.value);
     return;
   }
 
+  manageTab.value = action === "collections" || action === "snapshots" ? "data" : "history";
+  await nextTick();
   const target = action === "collections"
     ? collectionPanel.value
     : action === "snapshots"
@@ -995,6 +1009,15 @@ function selectConflict(item: Mdbx2ConflictSummary) {
   selectedConflictId.value = selectedConflictId.value === item.conflictId ? "" : item.conflictId;
   pendingConflictResolution.value = undefined;
   conflictError.value = "";
+}
+
+async function reviewedConflictResolved(label: string) {
+  conflictItems.value = conflictItems.value.filter(item => item.conflictId !== selectedConflictId.value);
+  selectedConflictId.value = '';
+  conflictBusy.value = '';
+  emit('changed');
+  emit('notice', tr('{0}；此决定将在下次增量同步时发布。', { 0:label }));
+  await loadVaultDiagnostics();
 }
 
 async function requestConflictResolution(item: Mdbx2ConflictSummary, choice: Mdbx2ConflictResolutionChoice) {
@@ -1620,18 +1643,29 @@ function conflictErrorMessage(cause: unknown): string {
 <template>
   <div class="modal-backdrop" role="presentation" @mousedown.self="closeDialog">
     <section class="editor-dialog provider-dialog mdbx2-dialog" :class="{ 'new-source-dialog': !isExisting }" role="dialog" aria-modal="true" aria-labelledby="mdbx2-dialog-title">
-      <header>
-        <div>
-          <h2 id="mdbx2-dialog-title">{{ dialogTitle }}</h2>
-          <p>{{ tr('完整备份会保留数据库和附件；WebDAV 或 OneDrive 用于多设备同步。') }}</p>
+      <header class="mdbx2-dialog-header">
+        <div class="mdbx2-dialog-heading">
+          <M3eIconBadge tone="primary" size="44px" icon-size="22px" :animate-on-hover="false" aria-hidden="true">
+            <m3e-icon name="database" />
+          </M3eIconBadge>
+          <div class="mdbx2-dialog-title-copy">
+            <h2 id="mdbx2-dialog-title">{{ dialogTitle }}</h2>
+          </div>
         </div>
         <m3e-icon-button data-dialog-close :aria-label="tr('关闭 MDBX2 设置')" :disabled="dialogLocked" @click="closeDialog"><m3e-icon name="close"></m3e-icon></m3e-icon-button>
       </header>
 
       <form class="provider-form mdbx2-form" @submit.prevent="isExisting ? saveSettings() : connectNewSource()">
-        <div class="mdbx2-host-row field-wide" :class="hostStateClass(hostStatus)" role="status" aria-live="polite">
-          <m3e-icon :name="hostReady ? 'check_circle' : 'computer'" />
-          <div><strong>{{ hostStateLabel(hostStatus) }}</strong><small>{{ hostReady ? (hostStatus?.runtimeBackend === 'browser' ? tr('已内置，无需安装组件。数据保存在此浏览器。') : tr('此旧副本保存在本机助手中，继续使用原来的存储位置。')) : hostStatus?.message || tr('正在检查数据库连接…') }}</small></div>
+        <m3e-tabs v-if="isExisting && vaultOpen" variant="primary" stretch class="mdbx2-manage-tabs field-wide" :aria-label="tr('管理分区')">
+          <m3e-tab :selected.prop="manageTab === 'connection-settings'" @input="manageTab = 'connection-settings'"><m3e-icon slot="icon" name="settings" /><span>{{ tr('连接与设置') }}</span></m3e-tab>
+          <m3e-tab :selected.prop="manageTab === 'data'" @input="manageTab = 'data'"><m3e-icon slot="icon" name="folder" /><span>{{ tr('文件夹与快照') }}</span></m3e-tab>
+          <m3e-tab :selected.prop="manageTab === 'history'" @input="manageTab = 'history'"><m3e-icon slot="icon" name="history" /><span>{{ tr('冲突与历史') }}</span></m3e-tab>
+          <m3e-tab :selected.prop="manageTab === 'diagnostics'" @input="manageTab = 'diagnostics'"><m3e-icon slot="icon" name="monitoring" /><span>{{ tr('诊断与安全') }}</span></m3e-tab>
+        </m3e-tabs>
+
+        <div v-if="isExisting || !hostReady || hostStatus?.runtimeBackend !== 'browser'" v-show="!isExisting || !vaultOpen || manageTab === 'connection-settings'" class="mdbx2-host-row field-wide" :class="hostStateClass(hostStatus)" role="status" aria-live="polite">
+          <span class="mdbx2-host-icon" aria-hidden="true"><m3e-icon :name="hostReady ? 'check_circle' : 'computer'" /></span>
+          <div><strong>{{ hostStateLabel(hostStatus) }}</strong><small v-if="hostReady || hostStatus?.message">{{ hostReady ? (hostStatus?.runtimeBackend === 'browser' ? tr('数据保存在此浏览器。') : tr('此旧副本保存在本机助手中，继续使用原来的存储位置。')) : hostStatus?.message }}</small></div>
         </div>
 
         <template v-if="!isExisting">
@@ -1642,15 +1676,15 @@ function conflictErrorMessage(cause: unknown): string {
               <component :is="materialOptionTag" value="remote" :selected.prop="form.mode === 'remote'">WebDAV</component>
             </component>
           </m3e-form-field>
-          <m3e-form-field v-field-label variant="filled" hide-required-marker class="field"><label slot="label">{{ tr('显示名称') }}</label><input v-model="form.name" autocomplete="off" autofocus placeholder="Monica MDBX2" /></m3e-form-field>
-          <label v-choice-label class="favorite-row"><m3e-checkbox :checked.prop="form.isDefaultSaveTarget" @input="form.isDefaultSaveTarget = ($event.target as HTMLElement &amp; { checked: boolean }).checked"   /><span>{{ tr('设为新项目的默认保存目标') }}</span></label>
+          <m3e-form-field v-field-label variant="filled" hide-required-marker class="field field-wide"><label slot="label">{{ tr('显示名称') }}</label><input v-model="form.name" autocomplete="off" autofocus placeholder="Monica MDBX2" /></m3e-form-field>
+          <label v-choice-label class="favorite-row field-wide mdbx2-default-toggle"><m3e-checkbox :checked.prop="form.isDefaultSaveTarget" @input="form.isDefaultSaveTarget = ($event.target as HTMLElement &amp; { checked: boolean }).checked"   /><span>{{ tr('设为新项目的默认保存目标') }}</span></label>
         </template>
 
         <template v-if="!isExisting && form.mode === 'local'">
           <div class="field field-wide"><span>{{ tr('MDBX 可移植备份 *') }}</span><label class="file-action provider-file-action"><m3e-icon name="folder_open" /><span>{{ vaultFile?.name || tr('选择 MDBX 或完整备份 ZIP') }}</span><input type="file" accept=".mdbx,.zip,application/octet-stream,application/zip" :aria-label="tr('MDBX 可移植备份')" @change="selectVaultFile" /></label><small>{{ tr('完整备份 ZIP 会同时恢复数据库和附件。将在独立工作副本上升级为 MDBX-2。原始文件不会被修改。') }}</small></div>
         </template>
 
-        <template v-if="form.mode === 'remote' || isExisting">
+        <template v-if="(!isExisting && form.mode === 'remote') || (isExisting && (!vaultOpen || manageTab === 'connection-settings'))">
           <m3e-form-field v-field-label variant="filled" hide-required-marker v-if="isExisting" class="field"><label slot="label">{{ tr('显示名称') }}</label><input v-model="form.name" autocomplete="off" /></m3e-form-field>
           <label v-choice-label v-if="isExisting" class="favorite-row"><m3e-checkbox :checked.prop="form.isDefaultSaveTarget" @input="form.isDefaultSaveTarget = ($event.target as HTMLElement &amp; { checked: boolean }).checked"   /><span>{{ tr('设为新项目的默认保存目标') }}</span></label>
           <template v-if="activeTransport === 'webdav'">
@@ -1677,7 +1711,7 @@ function conflictErrorMessage(cause: unknown): string {
         <template v-if="!isExisting && form.mode === 'create'">
           <m3e-form-field v-field-label variant="filled" hide-required-marker class="field"><label slot="label">{{ tr('数据库密码') }}</label><input v-model="form.vaultPassword" type="password" autocomplete="new-password" required /></m3e-form-field>
           <m3e-form-field v-field-label variant="filled" hide-required-marker class="field"><label slot="label">{{ tr('确认数据库密码') }}</label><input v-model="form.confirmVaultPassword" type="password" autocomplete="new-password" required /></m3e-form-field>
-          <p class="supporting field-wide">{{ tr('使用 Sky 密码保护。请记住此密码，锁定后需要它才能重新打开数据库。') }}</p>
+          <p class="supporting field-wide">{{ tr('请妥善保管此密码，重新打开数据库时需要它。') }}</p>
         </template>
 
         <div v-if="inspection" class="mdbx2-inspection field-wide" role="status">
@@ -1688,7 +1722,7 @@ function conflictErrorMessage(cause: unknown): string {
         </div>
         <p v-if="inspection?.requiresUpgrade" class="supporting field-wide">{{ tr('将在独立工作副本上升级为 MDBX-2。原始文件不会被修改。') }}</p>
 
-        <div v-if="isExisting" class="mdbx2-runtime-summary field-wide" :aria-label="tr('MDBX2 运行状态')">
+        <div v-if="isExisting" v-show="!vaultOpen || manageTab === 'connection-settings'" class="mdbx2-runtime-summary field-wide" :aria-label="tr('MDBX2 运行状态')">
           <span><strong>{{ runtimeStatus?.available ? tr('本机副本可用') : tr('本机副本缺失') }}</strong><small>{{ vaultOpen ? tr('当前已解锁') : tr('当前已锁定') }}</small></span>
           <span><strong>{{ syncStatus?.initialized ? tr('增量同步已注册') : syncStatus?.configured ? (activeTransport === 'onedrive' ? tr('OneDrive 已配置') : tr('WebDAV 已配置')) : tr('仅本机模式') }}</strong><small>{{ syncStatus?.hasLocalChanges ? tr('存在待发布修改') : tr('checkpoint 已保存') }}</small></span>
           <span><strong>{{ tr('{0} 个受阻 stream', { 0: syncStatus?.blockedStreamCount || 0 }) }}</strong><small>{{ tr('{0} 个远端 stream', { 0: syncStatus?.remoteStreamCount || 0 }) }}</small></span>
@@ -1696,6 +1730,7 @@ function conflictErrorMessage(cause: unknown): string {
 
         <section
           v-if="isExisting && vaultOpen"
+          v-show="manageTab === 'diagnostics'"
           class="mdbx2-diagnostics-panel field-wide"
           :aria-busy="diagnosticsBusy"
           aria-labelledby="mdbx2-diagnostics-title"
@@ -1981,6 +2016,7 @@ function conflictErrorMessage(cause: unknown): string {
 
         <section
           v-if="isExisting && vaultOpen"
+          v-show="manageTab === 'diagnostics'"
           class="mdbx2-tiga-panel field-wide"
           :aria-busy="tigaBusy"
           aria-labelledby="mdbx2-tiga-title"
@@ -2089,7 +2125,7 @@ function conflictErrorMessage(cause: unknown): string {
           </template>
         </section>
 
-        <section ref="collectionPanel" v-if="isExisting && vaultOpen" class="mdbx2-collection-panel mdbx2-guidance-target field-wide" tabindex="-1" aria-labelledby="mdbx2-collection-title">
+        <section ref="collectionPanel" v-if="isExisting && vaultOpen" v-show="manageTab === 'data'" class="mdbx2-collection-panel mdbx2-guidance-target field-wide" tabindex="-1" aria-labelledby="mdbx2-collection-title">
           <div class="mdbx2-collection-header">
             <div>
               <strong id="mdbx2-collection-title">{{ tr('文件夹') }}</strong>
@@ -2102,8 +2138,8 @@ function conflictErrorMessage(cause: unknown): string {
           </div>
 
           <div class="mdbx2-collection-tabs" role="group" :aria-label="tr('文件夹状态')">
-            <m3e-button variant="text" type="button" toggle :selected.prop="collectionView === 'active'" @beforeinput.prevent :class="{ active: collectionView === 'active' }" :disabled="collectionBusy === 'mutate' || Boolean(pendingCollectionMutation)" @click="changeCollectionView('active')"><m3e-icon slot="icon" name="folder" />{{ tr('当前文件夹') }}<span>{{ activeCollections.length }}</span></m3e-button>
-            <m3e-button variant="text" type="button" toggle :selected.prop="collectionView === 'deleted'" @beforeinput.prevent :class="{ active: collectionView === 'deleted' }" :disabled="collectionBusy === 'mutate' || Boolean(pendingCollectionMutation)" @click="changeCollectionView('deleted')"><m3e-icon slot="icon" name="delete" />{{ tr('回收站') }}<span>{{ deletedCollections.length }}</span></m3e-button>
+            <m3e-button variant="tonal" type="button" toggle :selected.prop="collectionView === 'active'" @beforeinput.prevent :disabled="collectionBusy === 'mutate' || Boolean(pendingCollectionMutation)" @click="changeCollectionView('active')"><m3e-icon slot="icon" name="folder" />{{ tr('当前文件夹') }}<span>{{ activeCollections.length }}</span></m3e-button>
+            <m3e-button variant="tonal" type="button" toggle :selected.prop="collectionView === 'deleted'" @beforeinput.prevent :disabled="collectionBusy === 'mutate' || Boolean(pendingCollectionMutation)" @click="changeCollectionView('deleted')"><m3e-icon slot="icon" name="delete" />{{ tr('回收站') }}<span>{{ deletedCollections.length }}</span></m3e-button>
           </div>
 
           <div v-if="pendingCollectionMutation" class="mdbx2-collection-editor" :class="{ danger: pendingCollectionMutation.kind === 'delete' }" role="group" aria-labelledby="mdbx2-collection-editor-title" aria-live="polite">
@@ -2159,7 +2195,7 @@ function conflictErrorMessage(cause: unknown): string {
           </div>
         </section>
 
-        <section ref="snapshotPanel" v-if="isExisting && vaultOpen" class="mdbx2-snapshot-panel mdbx2-guidance-target field-wide" tabindex="-1" aria-labelledby="mdbx2-snapshot-title">
+        <section ref="snapshotPanel" v-if="isExisting && vaultOpen" v-show="manageTab === 'data'" class="mdbx2-snapshot-panel mdbx2-guidance-target field-wide" tabindex="-1" aria-labelledby="mdbx2-snapshot-title">
           <div class="mdbx2-snapshot-header">
             <div>
               <strong id="mdbx2-snapshot-title">{{ tr('数据库快照') }}</strong>
@@ -2326,11 +2362,11 @@ function conflictErrorMessage(cause: unknown): string {
           <div v-if="snapshotCursor" class="mdbx2-snapshot-more"><m3e-button variant="text" type="button" :disabled="Boolean(snapshotBusy) || Boolean(pendingSnapshotPrune) || conflictBusy === 'resolve'" @click="loadSnapshots(false)">{{ tr('加载更多快照') }}</m3e-button></div>
         </section>
 
-        <section v-if="isExisting && vaultOpen" class="mdbx2-conflict-panel field-wide" aria-labelledby="mdbx2-conflict-title">
+        <section v-if="isExisting && vaultOpen" v-show="manageTab === 'history'" class="mdbx2-conflict-panel field-wide" aria-labelledby="mdbx2-conflict-title">
           <div class="mdbx2-conflict-header">
             <div>
               <strong id="mdbx2-conflict-title">{{ tr('同步冲突') }}</strong>
-              <small>{{ tr('{0}；这里只显示字段名称和本机标题，不显示 payload 或 Commit ID。', { 0: conflictLoaded ? tr('{0}{1} 项待处理', { 0: conflictItems.length, 1: conflictCursor ? '+' : '' }) : tr('检查多个设备同时修改的项目') }) }}</small>
+              <small>{{ tr('{0}；列表只显示摘要，选择项目后可授权比较双方内容。', { 0: conflictLoaded ? tr('{0}{1} 项待处理', { 0: conflictItems.length, 1: conflictCursor ? '+' : '' }) : tr('检查多个设备同时修改的项目') }) }}</small>
             </div>
             <m3e-button variant="tonal" type="button" :disabled="Boolean(conflictBusy) || snapshotMutating" @click="loadConflicts(true)"><m3e-icon slot="icon" name="sync_problem"></m3e-icon>{{ conflictLoaded ? tr('刷新') : tr('检查冲突') }}</m3e-button>
           </div>
@@ -2362,7 +2398,9 @@ function conflictErrorMessage(cause: unknown): string {
             <ul v-if="presentMdbx2Conflict(selectedConflict).fieldLabels.length" class="mdbx2-conflict-fields" :aria-label="tr('发生冲突的字段')">
               <li v-for="field in presentMdbx2Conflict(selectedConflict).fieldLabels" :key="field">{{ field }}</li>
             </ul>
-            <div v-if="!pendingConflictResolution" class="mdbx2-conflict-actions">
+            <MdbxConflictReview v-if="selectedConflict.objectType === 'entry'" :key="selectedConflict.conflictId" :provider-id="providerId" :conflict-id="selectedConflict.conflictId" :disabled="snapshotMutating"
+              @busy="conflictBusy = $event" @resolved="reviewedConflictResolved" />
+            <div v-else-if="!pendingConflictResolution" class="mdbx2-conflict-actions">
               <m3e-button variant="tonal" type="button" :disabled="Boolean(conflictBusy) || snapshotMutating" @click="requestConflictResolution(selectedConflict, 'local-wins')">{{ tr('保留本机版本') }}</m3e-button>
               <m3e-button variant="filled" type="button" :disabled="Boolean(conflictBusy) || snapshotMutating" @click="requestConflictResolution(selectedConflict, 'incoming-wins')">{{ tr('采用传入版本') }}</m3e-button>
             </div>
@@ -2388,7 +2426,7 @@ function conflictErrorMessage(cause: unknown): string {
           <div v-if="conflictCursor" class="mdbx2-conflict-more"><m3e-button variant="text" type="button" :disabled="Boolean(conflictBusy) || snapshotMutating" @click="loadConflicts(false)">{{ tr('加载更多冲突') }}</m3e-button></div>
         </section>
 
-        <section ref="historyPanel" v-if="isExisting && vaultOpen" class="mdbx2-history-panel mdbx2-guidance-target field-wide" tabindex="-1" aria-labelledby="mdbx2-history-title">
+        <section ref="historyPanel" v-if="isExisting && vaultOpen" v-show="manageTab === 'history'" class="mdbx2-history-panel mdbx2-guidance-target field-wide" tabindex="-1" aria-labelledby="mdbx2-history-title">
           <div class="mdbx2-history-header">
             <div><strong id="mdbx2-history-title">{{ tr('提交历史') }}</strong><small>{{ tr('只显示可读操作摘要；密码和原始 payload 不会进入此页面。') }}</small></div>
             <m3e-button variant="tonal" type="button" :disabled="Boolean(historyBusy) || managerMutationLocked" @click="loadHistory(true)"><m3e-icon slot="icon" name="history"></m3e-icon>{{ historyLoaded ? tr('刷新') : tr('加载历史') }}</m3e-button>
@@ -2444,12 +2482,18 @@ function conflictErrorMessage(cause: unknown): string {
           <div v-if="historyCursor" class="mdbx2-history-more"><m3e-button variant="text" type="button" :disabled="Boolean(historyBusy) || managerMutationLocked || Boolean(pendingHistoryRevert)" @click="loadHistory(false)">{{ tr('加载更早记录') }}</m3e-button></div>
         </section>
 
-        <div v-if="isExisting" class="provider-boundaries field-wide" :aria-label="tr('MDBX2 浏览器能力边界')">
-          <div class="boundary-row"><m3e-icon name="database" /><span>{{ tr('完整备份会保留数据库和附件；WebDAV 用于多设备同步。') }}</span></div>
-          <div class="boundary-row"><m3e-icon name="encrypted" /><span>{{ tr('锁定后需要重新解锁数据库。请定期导出完整备份，或配置 WebDAV 同步。') }}</span></div>
-        </div>
+        <m3e-expansion-panel v-if="isExisting" v-show="!vaultOpen || manageTab === 'connection-settings'" class="mdbx2-boundary-disclosure field-wide" :aria-label="tr('MDBX2 浏览器能力边界')">
+          <span slot="header" class="mdbx2-boundary-header">
+            <m3e-icon name="info" aria-hidden="true" />
+            <span>{{ tr('备份与同步说明') }}</span>
+          </span>
+          <div class="mdbx2-boundary-body">
+            <p>{{ tr('完整备份会保留数据库和附件；WebDAV 用于多设备同步。') }}</p>
+            <p>{{ tr('锁定后需要重新解锁数据库。请定期导出完整备份，或配置 WebDAV 同步。') }}</p>
+          </div>
+        </m3e-expansion-panel>
 
-        <div v-if="busy" class="mdbx2-progress field-wide" role="status" aria-live="polite"><progress v-if="busy === 'upload'" :value="uploadProgress" max="100" /><span>{{ busyLabel }}</span></div>
+        <div v-if="busy && busy !== 'probe'" class="mdbx2-progress field-wide" role="status" aria-live="polite"><progress v-if="busy === 'upload'" :value="uploadProgress" max="100" /><span>{{ busyLabel }}</span></div>
         <p v-if="error" class="form-error field-wide" role="alert">{{ error }}</p>
 
       </form>
@@ -2472,8 +2516,11 @@ function conflictErrorMessage(cause: unknown): string {
 .mdbx2-dialog.new-source-dialog .mdbx2-form { gap: 12px; }
 .mdbx2-form { grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); grid-auto-rows: max-content; align-content: start; gap: 16px; }
 .mdbx2-form > * { min-block-size: max-content; }
-.mdbx2-dialog > header { min-width: 0; }
-.mdbx2-dialog > header > div { min-width: 0; flex: 1 1 auto; }
+.mdbx2-dialog > header { min-width: 0; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.mdbx2-dialog-heading { display: flex; align-items: flex-start; gap: 14px; min-width: 0; flex: 1 1 auto; }
+.mdbx2-dialog-title-copy { min-width: 0; flex: 1 1 auto; }
+.mdbx2-dialog-title-copy h2 { margin: 0; font-size: 1.25rem; line-height: 1.3; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.mdbx2-default-toggle { padding: 8px 12px; border-radius: 14px; background: var(--md-sys-color-surface-container-low, var(--app-surface-2)); }
 .mdbx2-dialog > header > m3e-icon-button {
   flex: 0 0 44px;
   inline-size: 44px;
@@ -2487,33 +2534,50 @@ function conflictErrorMessage(cause: unknown): string {
   --m3e-icon-button-default-leading-space: 0px;
   --m3e-icon-button-default-trailing-space: 0px;
 }
-.mdbx2-host-row { min-height: 64px; border: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); border-radius: 20px; display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; gap: 12px; padding: 12px 16px; background: var(--md-sys-color-surface-container-highest, var(--app-surface-high)); }
-.mdbx2-host-row > m3e-icon { --m3e-icon-size: 20px; }
+.mdbx2-manage-tabs { min-width: 0; width: 100%; margin-bottom: 4px; }
+.mdbx2-host-row { min-height: 52px; border: 0; border-radius: 18px; display: grid; grid-template-columns: 36px minmax(0, 1fr); align-items: center; gap: 12px; padding: 10px 14px; background: var(--md-sys-color-surface-container-low, var(--app-surface-high)); }
+.mdbx2-host-icon { inline-size: 36px; block-size: 36px; border-radius: 999px; display: grid; place-items: center; background: var(--md-sys-color-secondary-container, var(--app-selected)); color: var(--md-sys-color-on-secondary-container, var(--app-primary)); }
+.mdbx2-host-icon m3e-icon { --m3e-icon-size: 20px; }
 .mdbx2-host-row > div { min-width: 0; display: grid; gap: 2px; }
-.mdbx2-host-row small { color: var(--app-muted); overflow-wrap: anywhere; }
+.mdbx2-host-row small { color: var(--app-muted); overflow-wrap: anywhere; font-size: .8rem; }
 .mdbx2-host-row.ready { color: var(--md-sys-color-on-surface, var(--app-text)); }
-.mdbx2-host-row.attention { border-color: var(--md-sys-color-error, #ba1a1a); color: var(--md-sys-color-error, #ba1a1a); }
+.mdbx2-host-row.attention { background: var(--md-sys-color-error-container, var(--app-surface-high)); color: var(--md-sys-color-on-error-container, #ba1a1a); }
+.mdbx2-host-row.attention .mdbx2-host-icon { background: color-mix(in srgb, currentColor 12%, transparent); color: inherit; }
+.mdbx2-boundary-disclosure {
+  background: transparent;
+  --m3e-expansion-panel-container-color: transparent;
+  --m3e-expansion-panel-shape: 12px;
+  --m3e-expansion-panel-open-shape: 12px;
+  --m3e-expansion-panel-header-padding: 8px 4px;
+  --m3e-expansion-panel-content-padding: 0 4px 8px;
+}
+.mdbx2-boundary-header { display: inline-flex; align-items: center; gap: 8px; font-size: .84rem; font-weight: 500; color: var(--md-sys-color-on-surface-variant, var(--app-muted)); }
+.mdbx2-boundary-header m3e-icon { --m3e-icon-size: 18px; flex: 0 0 auto; }
+.mdbx2-boundary-body { display: grid; gap: 6px; }
+.mdbx2-boundary-body p { margin: 0; font-size: .8125rem; line-height: 1.5; color: var(--md-sys-color-on-surface-variant, var(--app-muted)); }
 .mdbx2-onedrive-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .mdbx2-onedrive-account { display: inline-flex; align-items: center; gap: 6px; color: var(--app-text); min-width: 0; overflow-wrap: anywhere; }
 .mdbx2-onedrive-account m3e-icon { --m3e-icon-size: 18px; }
 .mdbx2-mode-picker { border: 0; display: grid; gap: 8px; padding: 0; }
 .mdbx2-mode-picker legend { margin-bottom: 8px; font-weight: 700; }
 .mdbx2-mode-picker > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 8px; }
-.mdbx2-mode-picker button { min-height: 48px; border: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); border-radius: 8px; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 0 16px; color: var(--app-text); background: var(--md-sys-color-surface-container-highest, var(--app-surface-high)); cursor: pointer; font: inherit; font-weight: 600; }
-.mdbx2-mode-picker button.active { border-color: var(--app-primary); color: var(--md-sys-color-on-secondary-container, var(--app-text)); background: var(--md-sys-color-secondary-container, var(--app-selected)); }
-.mdbx2-mode-picker button:focus-visible { outline: 3px solid color-mix(in srgb, var(--app-primary) 45%, transparent); outline-offset: 2px; }
 .mdbx2-mode-picker m3e-icon { --m3e-icon-size: 20px; }
 .mdbx2-inspection,
-.mdbx2-runtime-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; border: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); border-radius: 8px; overflow: hidden; }
+.mdbx2-runtime-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 16px;
+  padding: 12px 14px;
+  border-radius: 18px;
+  background: var(--md-sys-color-surface-container-low);
+}
 .mdbx2-inspection span,
-.mdbx2-runtime-summary span { min-width: 0; display: grid; gap: 2px; padding: 12px 16px; }
-.mdbx2-inspection span + span,
-.mdbx2-runtime-summary span + span { border-left: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
+.mdbx2-runtime-summary span { min-width: 0; display: grid; gap: 2px; padding: 0; }
 .mdbx2-inspection small,
-.mdbx2-runtime-summary small { color: var(--app-muted); overflow-wrap: anywhere; }
+.mdbx2-runtime-summary small { color: var(--app-muted); font-size: .78rem; overflow-wrap: anywhere; }
 .mdbx2-progress { display: flex; align-items: center; gap: 12px; min-height: 44px; color: var(--app-muted); }
 .mdbx2-progress progress { width: min(220px, 40%); accent-color: var(--app-primary); }
-.mdbx2-diagnostics-panel { border: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); border-radius: 8px; overflow: hidden; background: var(--md-sys-color-surface-container-lowest, var(--app-surface)); }
+.mdbx2-diagnostics-panel { border: 0; border-radius: 20px; overflow: hidden; background: var(--md-sys-color-surface-container-low, var(--app-surface)); }
 .mdbx2-diagnostics-header { min-height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 16px; }
 .mdbx2-diagnostics-header > div,
 .mdbx2-diagnostics-health-copy,
@@ -2525,20 +2589,20 @@ function conflictErrorMessage(cause: unknown): string {
 .mdbx2-diagnostics-actions { display: flex !important; align-items: center; justify-content: flex-end; gap: 8px !important; }
 .mdbx2-diagnostics-actions > m3e-button { min-height: 44px; flex: 0 0 auto; }
 .mdbx2-diagnostics-error { margin: 0 16px 12px; }
-.mdbx2-diagnostics-empty { min-height: 64px; border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); display: flex; align-items: center; justify-content: center; gap: 8px; padding: 12px 16px; color: var(--app-muted); text-align: center; }
+.mdbx2-diagnostics-empty { min-height: 64px; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 12px 16px; color: var(--app-muted); text-align: center; }
 .mdbx2-diagnostics-empty m3e-icon { --m3e-icon-size: 20px; }
-.mdbx2-diagnostics-health { min-height: 80px; border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px 16px; }
+.mdbx2-diagnostics-health { min-height: 80px; display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px 16px; }
 .mdbx2-diagnostics-health[data-tone="healthy"] { color: var(--md-sys-color-on-tertiary-container, var(--app-text)); background: var(--md-sys-color-tertiary-container, var(--app-surface-high)); }
 .mdbx2-diagnostics-health[data-tone="attention"] { color: var(--md-sys-color-on-secondary-container, var(--app-text)); background: var(--md-sys-color-secondary-container, var(--app-selected)); }
 .mdbx2-diagnostics-health[data-tone="danger"] { color: var(--app-text); background: color-mix(in srgb, var(--md-sys-color-error-container, var(--app-surface-high)) 42%, var(--app-surface)); box-shadow: inset 4px 0 0 var(--md-sys-color-error, #ba1a1a); }
 .mdbx2-diagnostics-health[data-tone="danger"] .mdbx2-diagnostics-health-icon,
 .mdbx2-diagnostics-health[data-tone="danger"] .mdbx2-diagnostics-severity-summary { color: var(--md-sys-color-error, #ba1a1a); }
 .mdbx2-diagnostics-health[data-tone] .mdbx2-diagnostics-health-copy small { color: inherit; opacity: .82; }
-.mdbx2-diagnostics-health-icon { inline-size: 44px; block-size: 44px; border-radius: 8px; display: grid; place-items: center; background: color-mix(in srgb, currentColor 10%, transparent); }
+.mdbx2-diagnostics-health-icon { inline-size: 40px; block-size: 40px; border-radius: 999px; display: grid; place-items: center; background: color-mix(in srgb, currentColor 10%, transparent); }
 .mdbx2-diagnostics-health-icon m3e-icon { --m3e-icon-size: 20px; }
 .mdbx2-diagnostics-health-meta { font-variant-numeric: tabular-nums; }
 .mdbx2-diagnostics-severity-summary { max-width: 18rem; font-weight: 600; text-align: right; overflow-wrap: anywhere; }
-.mdbx2-health-repair { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); background: var(--md-sys-color-surface-container-low, var(--app-surface)); scroll-margin-top: 16px; }
+.mdbx2-health-repair { background: var(--md-sys-color-surface-container-low, var(--app-surface)); scroll-margin-top: 16px; }
 .mdbx2-health-repair:focus-visible { outline: 3px solid color-mix(in srgb, var(--app-primary) 45%, transparent); outline-offset: -3px; }
 .mdbx2-health-repair-heading { min-height: 72px; display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px 16px; }
 .mdbx2-health-repair-heading > div,
@@ -2551,7 +2615,7 @@ function conflictErrorMessage(cause: unknown): string {
 .mdbx2-health-repair-choice-copy small,
 .mdbx2-health-repair-delete-confirmation small,
 .mdbx2-health-repair-section-title small { color: var(--app-muted); line-height: 1.5; overflow-wrap: anywhere; }
-.mdbx2-health-repair-heading-icon { inline-size: 44px; block-size: 44px; border-radius: 8px; display: grid; place-items: center; color: var(--app-primary); background: var(--md-sys-color-secondary-container, var(--app-selected)); }
+.mdbx2-health-repair-heading-icon { inline-size: 40px; block-size: 40px; border-radius: 999px; display: grid; place-items: center; color: var(--app-primary); background: var(--md-sys-color-secondary-container, var(--app-selected)); }
 .mdbx2-health-repair-heading-icon m3e-icon,
 .mdbx2-health-repair-row-icon m3e-icon,
 .mdbx2-health-repair-conflict-icon m3e-icon,
@@ -2567,39 +2631,53 @@ function conflictErrorMessage(cause: unknown): string {
 .mdbx2-health-repair-review,
 .mdbx2-health-repair-recovery { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
 .mdbx2-health-repair-section-title { min-height: 56px; display: grid; align-content: center; gap: 2px; padding: 10px 16px; }
-.mdbx2-health-repair-list { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
 .mdbx2-health-repair-row { min-height: 64px; display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 10px 16px; }
 .mdbx2-health-repair-row + .mdbx2-health-repair-row { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
 .mdbx2-health-repair-row > strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .mdbx2-health-repair-row-icon,
 .mdbx2-health-repair-conflict-icon,
-.mdbx2-health-repair-delete-icon { inline-size: 40px; block-size: 40px; border-radius: 8px; display: grid; place-items: center; color: var(--app-primary); background: var(--md-sys-color-surface-container-high, var(--app-surface-high)); }
+.mdbx2-health-repair-delete-icon { inline-size: 38px; block-size: 38px; border-radius: 999px; display: grid; place-items: center; color: var(--app-primary); background: var(--md-sys-color-surface-container-high, var(--app-surface-high)); }
 .mdbx2-health-repair-row.danger { color: var(--md-sys-color-error, #ba1a1a); }
 .mdbx2-health-repair-row.danger small { color: inherit; opacity: .84; }
 .mdbx2-health-repair-progress { display: grid; gap: 8px; padding: 12px 16px 8px; color: var(--app-muted); font-weight: 600; font-variant-numeric: tabular-nums; }
 .mdbx2-health-repair-progress progress { inline-size: 100%; block-size: 4px; accent-color: var(--app-primary); }
 .mdbx2-health-repair-conflict-copy { display: grid; grid-template-columns: 40px minmax(0, 1fr); align-items: center; gap: 12px; padding: 12px 16px; }
-.mdbx2-health-repair-choice-copy { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.mdbx2-health-repair-choice-copy { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .mdbx2-health-repair-choice-copy > div { min-width: 0; display: grid; gap: 3px; padding: 12px 16px; }
-.mdbx2-health-repair-choice-copy > div + div { border-left: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
-.mdbx2-health-repair-actions { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding: 12px 16px; }
+.mdbx2-health-repair-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding: 12px 16px; }
 .mdbx2-health-repair-actions > m3e-button { min-height: 44px; }
 .mdbx2-health-repair-delete { color: var(--md-sys-color-error, #ba1a1a); }
-.mdbx2-health-repair-delete-confirmation { border-top: 1px solid var(--md-sys-color-error, #ba1a1a); display: grid; grid-template-columns: 40px minmax(0, 1fr); align-items: center; gap: 12px; padding: 12px 16px 0; color: var(--md-sys-color-on-error-container, var(--app-text)); background: var(--md-sys-color-error-container, var(--app-surface-high)); }
+.mdbx2-health-repair-delete-confirmation { display: grid; grid-template-columns: 40px minmax(0, 1fr); align-items: center; gap: 12px; padding: 12px 16px 0; color: var(--md-sys-color-on-error-container, var(--app-text)); background: var(--md-sys-color-error-container, var(--app-surface-high)); }
 .mdbx2-health-repair-delete-confirmation > .mdbx2-health-repair-actions { grid-column: 1 / -1; margin-inline: -16px; color: inherit; border-color: color-mix(in srgb, currentColor 20%, transparent); background: color-mix(in srgb, currentColor 4%, transparent); }
 .mdbx2-health-repair-delete-icon { color: var(--md-sys-color-on-error-container, var(--app-text)); background: color-mix(in srgb, currentColor 10%, transparent); }
-.mdbx2-health-repair-review-counts { margin: 0; border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.mdbx2-health-repair-review-counts { margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .mdbx2-health-repair-review-counts > div { min-width: 0; display: grid; gap: 2px; padding: 12px 16px; }
-.mdbx2-health-repair-review-counts > div + div { border-left: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
 .mdbx2-health-repair-review-counts dt { color: var(--app-muted); overflow-wrap: anywhere; }
 .mdbx2-health-repair-review-counts dd { margin: 0; font-size: 1.08rem; font-weight: 700; font-variant-numeric: tabular-nums; }
-.mdbx2-health-repair-safety-note { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); min-height: 56px; display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; gap: 12px; padding: 10px 16px; color: var(--app-muted); line-height: 1.5; }
+.mdbx2-health-repair-safety-note { min-height: 56px; display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; gap: 12px; padding: 10px 16px; color: var(--app-muted); line-height: 1.5; }
 .mdbx2-health-repair-recovery > .mdbx2-health-repair-safety-note { border-top: 0; }
-.mdbx2-health-guidance-list { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
 .mdbx2-health-guidance-heading { min-height: 56px; display: grid; align-content: center; gap: 2px; padding: 10px 16px; }
 .mdbx2-health-guidance-heading small { color: var(--app-muted); overflow-wrap: anywhere; }
-.mdbx2-health-guidance-row { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
-.mdbx2-health-guidance-icon { inline-size: 40px; block-size: 40px; border-radius: 8px; display: grid; place-items: center; color: var(--app-primary); background: var(--md-sys-color-surface-container-high, var(--app-surface-high)); }
+.mdbx2-health-guidance-row {
+  border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline));
+  --m3e-expansion-header-collapsed-height: auto;
+  --m3e-expansion-header-expanded-height: auto;
+  --m3e-expansion-header-padding-left: 16px;
+  --m3e-expansion-header-padding-right: 16px;
+}
+.mdbx2-health-guidance-row > [slot="header"] {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr);
+  align-items: start;
+  gap: 6px 10px;
+  width: 100%;
+  padding-block: 14px;
+  white-space: normal;
+}
+.mdbx2-health-guidance-row .mdbx2-health-guidance-icon { grid-row: 1 / 3; }
+.mdbx2-health-guidance-row .mdbx2-health-guidance-severity { grid-column: 2; white-space: normal; }
+.mdbx2-health-guidance-copy strong { overflow-wrap: anywhere; line-height: 1.4; }
+.mdbx2-health-guidance-icon { inline-size: 38px; block-size: 38px; border-radius: 999px; display: grid; place-items: center; color: var(--app-primary); background: var(--md-sys-color-surface-container-high, var(--app-surface-high)); }
 .mdbx2-health-guidance-icon m3e-icon,
 .mdbx2-health-guidance-chevron { --m3e-icon-size: 20px; }
 .mdbx2-health-guidance-copy { min-width: 0; display: grid; gap: 3px; }
@@ -2610,7 +2688,7 @@ function conflictErrorMessage(cause: unknown): string {
 .mdbx2-health-guidance-row[data-severity="error"] .mdbx2-health-guidance-severity,
 .mdbx2-health-guidance-row[data-severity="critical"] .mdbx2-health-guidance-severity { color: var(--md-sys-color-error, #ba1a1a); }
 .mdbx2-health-guidance-row[open] .mdbx2-health-guidance-chevron { transform: rotate(180deg); }
-.mdbx2-health-guidance-body { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); display: grid; gap: 12px; padding: 12px 16px 16px 68px; background: var(--md-sys-color-surface-container-low, var(--app-surface)); }
+.mdbx2-health-guidance-body { display: grid; gap: 12px; padding: 12px 16px 16px 68px; background: var(--md-sys-color-surface-container-low, var(--app-surface)); }
 .mdbx2-health-guidance-body > div { display: grid; gap: 4px; }
 .mdbx2-health-guidance-body p { margin: 0; color: var(--app-muted); line-height: 1.5; overflow-wrap: anywhere; }
 .mdbx2-health-guidance-body ol { margin: 0; padding-inline-start: 1.25rem; color: var(--app-muted); line-height: 1.55; }
@@ -2618,12 +2696,10 @@ function conflictErrorMessage(cause: unknown): string {
 .mdbx2-health-guidance-body > m3e-button { min-height: 44px; justify-self: start; }
 .mdbx2-guidance-target { scroll-margin-top: 16px; }
 .mdbx2-guidance-target:focus-visible { outline: 3px solid color-mix(in srgb, var(--app-primary) 45%, transparent); outline-offset: 3px; }
-.mdbx2-diagnostics-key-facts { margin: 0; border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.mdbx2-diagnostics-key-facts { margin: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .mdbx2-diagnostics-key-facts > div { min-width: 0; display: grid; align-content: center; gap: 2px; padding: 12px 16px; }
-.mdbx2-diagnostics-key-facts > div + div { border-left: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
 .mdbx2-diagnostics-key-facts dt { color: var(--app-muted); overflow-wrap: anywhere; }
 .mdbx2-diagnostics-key-facts dd { margin: 0; font-size: 1.08rem; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.mdbx2-diagnostics-category-list { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
 .mdbx2-diagnostics-category-row { min-height: 56px; display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 8px 16px; }
 .mdbx2-diagnostics-category-row + .mdbx2-diagnostics-category-row { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
 .mdbx2-diagnostics-category-row[data-severity="error"],
@@ -2631,17 +2707,14 @@ function conflictErrorMessage(cause: unknown): string {
 .mdbx2-diagnostics-category-icon { inline-size: 32px; block-size: 32px; display: grid; place-items: center; }
 .mdbx2-diagnostics-category-icon m3e-icon { --m3e-icon-size: 20px; }
 .mdbx2-diagnostics-category-count { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.mdbx2-diagnostics-details { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
 .mdbx2-diagnostics-details[open] .mdbx2-diagnostics-details-chevron { transform: rotate(180deg); }
-.mdbx2-diagnostics-stat-groups { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
 .mdbx2-diagnostics-stat-groups > section { padding: 12px 16px; }
-.mdbx2-diagnostics-stat-groups > section + section { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
 .mdbx2-diagnostics-stat-groups h3 { margin: 0 0 8px; font-size: 1rem; }
 .mdbx2-diagnostics-stat-groups dl { margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; }
 .mdbx2-diagnostics-stat-groups dl > div { min-width: 0; display: grid; gap: 2px; padding: 8px 12px; }
 .mdbx2-diagnostics-stat-groups dt { color: var(--app-muted); overflow-wrap: anywhere; }
 .mdbx2-diagnostics-stat-groups dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.mdbx2-tiga-panel { border: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); border-radius: 8px; overflow: hidden; background: var(--md-sys-color-surface-container-lowest, var(--app-surface)); }
+.mdbx2-tiga-panel { border: 0; border-radius: 20px; overflow: hidden; background: var(--md-sys-color-surface-container-low, var(--app-surface)); }
 .mdbx2-tiga-header { min-height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 16px; }
 .mdbx2-tiga-header > div,
 .mdbx2-tiga-overview-copy,
@@ -2652,41 +2725,36 @@ function conflictErrorMessage(cause: unknown): string {
 .mdbx2-tiga-details small { color: var(--app-muted); overflow-wrap: anywhere; }
 .mdbx2-tiga-header > m3e-button { min-height: 44px; flex: 0 0 auto; }
 .mdbx2-tiga-error { margin: 0 16px 12px; }
-.mdbx2-tiga-empty { min-height: 64px; border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); display: flex; align-items: center; justify-content: center; gap: 8px; padding: 12px 16px; color: var(--app-muted); text-align: center; }
+.mdbx2-tiga-empty { min-height: 64px; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 12px 16px; color: var(--app-muted); text-align: center; }
 .mdbx2-tiga-empty m3e-icon { --m3e-icon-size: 20px; }
-.mdbx2-tiga-overview { min-height: 80px; border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px 16px; }
+.mdbx2-tiga-overview { min-height: 80px; display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px 16px; }
 .mdbx2-tiga-overview[data-tone="healthy"] { color: var(--md-sys-color-on-tertiary-container, var(--app-text)); background: var(--md-sys-color-tertiary-container, var(--app-surface-high)); }
 .mdbx2-tiga-overview[data-tone="attention"] { color: var(--md-sys-color-on-secondary-container, var(--app-text)); background: var(--md-sys-color-secondary-container, var(--app-selected)); }
 .mdbx2-tiga-overview[data-tone="danger"] { color: var(--md-sys-color-on-error-container, var(--app-text)); background: var(--md-sys-color-error-container, var(--app-surface-high)); }
 .mdbx2-tiga-overview[data-tone] .mdbx2-tiga-overview-copy small { color: inherit; opacity: .82; }
-.mdbx2-tiga-overview-icon { inline-size: 44px; block-size: 44px; border-radius: 8px; display: grid; place-items: center; background: color-mix(in srgb, currentColor 10%, transparent); }
+.mdbx2-tiga-overview-icon { inline-size: 40px; block-size: 40px; border-radius: 999px; display: grid; place-items: center; background: color-mix(in srgb, currentColor 10%, transparent); }
 .mdbx2-tiga-overview-icon m3e-icon { --m3e-icon-size: 20px; }
 .mdbx2-tiga-overview-meta { font-variant-numeric: tabular-nums; }
-.mdbx2-tiga-profile-badge { min-height: 32px; border: 1px solid color-mix(in srgb, currentColor 32%, transparent); border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; padding: 4px 10px; font-weight: 700; letter-spacing: .02em; }
-.mdbx2-tiga-key-facts { margin: 0; border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.mdbx2-tiga-profile-badge { min-height: 30px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; padding: 3px 12px; font-weight: 700; letter-spacing: .02em; background: color-mix(in srgb, currentColor 9%, transparent); }
+.mdbx2-tiga-key-facts { margin: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .mdbx2-tiga-key-facts > div { min-width: 0; display: grid; align-content: center; gap: 2px; padding: 12px 16px; }
-.mdbx2-tiga-key-facts > div + div { border-left: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
 .mdbx2-tiga-key-facts dt { color: var(--app-muted); overflow-wrap: anywhere; }
 .mdbx2-tiga-key-facts dd { margin: 0; font-weight: 700; overflow-wrap: anywhere; }
-.mdbx2-tiga-limitations { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
 .mdbx2-tiga-limitation-row { min-height: 64px; display: grid; grid-template-columns: 44px minmax(0, 1fr); align-items: center; gap: 12px; padding: 10px 16px; color: var(--md-sys-color-on-error-container, var(--app-text)); background: var(--md-sys-color-error-container, var(--app-surface-high)); }
 .mdbx2-tiga-limitation-row + .mdbx2-tiga-limitation-row { border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent); }
-.mdbx2-tiga-limitation-icon { inline-size: 44px; block-size: 44px; border-radius: 8px; display: grid; place-items: center; background: color-mix(in srgb, currentColor 10%, transparent); }
+.mdbx2-tiga-limitation-icon { inline-size: 40px; block-size: 40px; border-radius: 999px; display: grid; place-items: center; background: color-mix(in srgb, currentColor 10%, transparent); }
 .mdbx2-tiga-limitation-icon m3e-icon { --m3e-icon-size: 20px; }
 .mdbx2-tiga-limitation-copy small { color: inherit; opacity: .82; }
-.mdbx2-tiga-details { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
 .mdbx2-tiga-details[open] .mdbx2-tiga-details-chevron { transform: rotate(180deg); }
-.mdbx2-tiga-policy-groups { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
 .mdbx2-tiga-policy-groups > section { padding: 12px 16px; }
-.mdbx2-tiga-policy-groups > section + section { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
 .mdbx2-tiga-policy-groups h3 { margin: 0 0 8px; font-size: 1rem; }
 .mdbx2-tiga-policy-groups dl { margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .mdbx2-tiga-policy-groups dl > div { min-width: 0; display: grid; gap: 2px; padding: 8px 12px; }
 .mdbx2-tiga-policy-groups dt { color: var(--app-muted); overflow-wrap: anywhere; }
 .mdbx2-tiga-policy-groups dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.mdbx2-tiga-readonly-note { margin: 0; border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); display: grid; grid-template-columns: 32px minmax(0, 1fr); align-items: center; gap: 12px; padding: 12px 16px; color: var(--app-muted); background: var(--md-sys-color-surface-container-low, var(--app-surface)); }
+.mdbx2-tiga-readonly-note { margin: 0; display: grid; grid-template-columns: 32px minmax(0, 1fr); align-items: center; gap: 12px; padding: 12px 16px; color: var(--app-muted); background: var(--md-sys-color-surface-container-low, var(--app-surface)); }
 .mdbx2-tiga-readonly-note m3e-icon { --m3e-icon-size: 20px; justify-self: center; }
-.mdbx2-collection-panel { border: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); border-radius: 8px; overflow: hidden; background: var(--md-sys-color-surface-container-lowest, var(--app-surface)); }
+.mdbx2-collection-panel { border: 0; border-radius: 20px; overflow: hidden; background: var(--md-sys-color-surface-container-low, var(--app-surface)); }
 .mdbx2-collection-header { min-height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 16px; }
 .mdbx2-collection-header > div:first-child,
 .mdbx2-collection-copy,
@@ -2698,12 +2766,7 @@ function conflictErrorMessage(cause: unknown): string {
 .mdbx2-collection-header-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .mdbx2-collection-header-actions m3e-button,
 .mdbx2-collection-more m3e-button { min-height: 44px; }
-.mdbx2-collection-tabs { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); border-bottom: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); background: var(--md-sys-color-surface-container-low, var(--app-surface)); }
-.mdbx2-collection-tabs button { min-width: 0; min-height: 44px; border: 0; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 8px 12px; color: var(--app-text); background: transparent; cursor: pointer; font: inherit; font-weight: 600; }
-.mdbx2-collection-tabs button + button { border-left: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
-.mdbx2-collection-tabs button.active { color: var(--md-sys-color-on-secondary-container, var(--app-text)); background: var(--md-sys-color-secondary-container, var(--app-selected)); }
-.mdbx2-collection-tabs button:focus-visible { outline: 3px solid color-mix(in srgb, var(--app-primary) 45%, transparent); outline-offset: -3px; }
-.mdbx2-collection-tabs button:disabled { cursor: progress; opacity: .56; }
+.mdbx2-collection-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 0 16px 8px; }
 .mdbx2-collection-tabs m3e-icon { --m3e-icon-size: 20px; }
 .mdbx2-collection-tabs span { color: var(--app-muted); font-variant-numeric: tabular-nums; }
 .mdbx2-collection-editor { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px 16px; background: var(--md-sys-color-surface-container-low, var(--app-surface)); }
@@ -2713,8 +2776,6 @@ function conflictErrorMessage(cause: unknown): string {
 .mdbx2-collection-editor.danger .mdbx2-collection-editor-icon { color: inherit; }
 .mdbx2-collection-editor-icon m3e-icon { --m3e-icon-size: 20px; }
 .mdbx2-collection-editor-field { grid-column: 2 / -1; min-width: 0; }
-.mdbx2-collection-editor-field input,
-.mdbx2-collection-editor-field select { box-sizing: border-box; width: 100%; min-height: 44px; border: 1px solid var(--md-sys-color-outline, var(--app-outline)); border-radius: 8px; padding: 9px 12px; color: var(--app-text); background: var(--md-sys-color-surface-container-lowest, var(--app-surface)); font: inherit; }
 .mdbx2-collection-editor-field input:focus-visible,
 .mdbx2-collection-editor-field select:focus-visible { outline: 3px solid color-mix(in srgb, var(--app-primary) 45%, transparent); outline-offset: 2px; }
 .mdbx2-collection-editor-field input[aria-invalid="true"] { border-color: var(--md-sys-color-error, #ba1a1a); }
@@ -2725,7 +2786,7 @@ function conflictErrorMessage(cause: unknown): string {
 .mdbx2-collection-error { margin: 0; padding: 0 16px 12px; }
 .mdbx2-collection-list { background: var(--md-sys-color-surface-container-lowest, var(--app-surface)); }
 .mdbx2-collection-row { min-width: 0; min-height: 64px; border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 10px 16px; }
-.mdbx2-collection-icon { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; color: var(--app-primary); background: var(--md-sys-color-surface-container-high, var(--app-surface-high)); }
+.mdbx2-collection-icon { width: 32px; height: 32px; border-radius: 999px; display: grid; place-items: center; color: var(--app-primary); background: var(--md-sys-color-surface-container-high, var(--app-surface-high)); }
 .mdbx2-collection-icon m3e-icon { --m3e-icon-size: 20px; }
 .mdbx2-collection-copy strong,
 .mdbx2-collection-copy small { overflow-wrap: anywhere; }
@@ -2735,8 +2796,8 @@ function conflictErrorMessage(cause: unknown): string {
 .mdbx2-collection-row > m3e-button { min-height: 44px; }
 .mdbx2-collection-empty { min-height: 64px; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 12px 16px; color: var(--app-muted); text-align: center; }
 .mdbx2-collection-empty m3e-icon { flex: 0 0 24px; --m3e-icon-size: 20px; }
-.mdbx2-collection-more { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); display: flex; justify-content: center; padding: 4px 12px; }
-.mdbx2-snapshot-panel { border: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); border-radius: 8px; overflow: hidden; background: var(--md-sys-color-surface-container-lowest, var(--app-surface)); }
+.mdbx2-collection-more { display: flex; justify-content: center; padding: 4px 12px; }
+.mdbx2-snapshot-panel { border: 0; border-radius: 20px; overflow: hidden; background: var(--md-sys-color-surface-container-low, var(--app-surface)); }
 .mdbx2-snapshot-header { min-height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 16px; }
 .mdbx2-snapshot-header > div,
 .mdbx2-snapshot-copy,
@@ -2750,16 +2811,15 @@ function conflictErrorMessage(cause: unknown): string {
 .mdbx2-snapshot-confirmation small,
 .mdbx2-snapshot-node small,
 .mdbx2-snapshot-integrity-warning small { color: var(--app-muted); overflow-wrap: anywhere; }
-.mdbx2-snapshot-create { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); display: grid; grid-template-columns: minmax(180px, .8fr) minmax(220px, 1.2fr) auto; align-items: end; gap: 12px; padding: 12px 16px; background: var(--md-sys-color-surface-container-low, var(--app-surface)); }
+.mdbx2-snapshot-create { display: grid; grid-template-columns: minmax(180px, .8fr) minmax(220px, 1.2fr) auto; align-items: end; gap: 12px; padding: 12px 16px; background: var(--md-sys-color-surface-container-low, var(--app-surface)); }
 .mdbx2-snapshot-name { min-width: 0; }
-.mdbx2-snapshot-name input { box-sizing: border-box; width: 100%; min-height: 44px; border: 1px solid var(--md-sys-color-outline, var(--app-outline)); border-radius: 8px; padding: 9px 12px; color: var(--app-text); background: var(--md-sys-color-surface-container-lowest, var(--app-surface)); font: inherit; }
 .mdbx2-snapshot-name input:focus-visible { outline: 3px solid color-mix(in srgb, var(--app-primary) 45%, transparent); outline-offset: 2px; }
 .mdbx2-snapshot-name input[aria-invalid="true"] { border-color: var(--md-sys-color-error, #ba1a1a); }
 .mdbx2-snapshot-create-copy { min-width: 0; display: grid; align-content: end; gap: 2px; color: var(--app-muted); }
 .mdbx2-snapshot-create-copy .error { color: var(--md-sys-color-error, #ba1a1a); }
 .mdbx2-snapshot-create > m3e-button { min-height: 44px; }
 .mdbx2-snapshot-retention,
-.mdbx2-snapshot-prune-confirmation { min-height: 64px; border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px 16px; }
+.mdbx2-snapshot-prune-confirmation { min-height: 64px; display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px 16px; }
 .mdbx2-snapshot-retention { background: var(--md-sys-color-surface-container-lowest, var(--app-surface)); }
 .mdbx2-snapshot-retention-icon,
 .mdbx2-snapshot-prune-icon { width: 32px; height: 32px; display: grid; place-items: center; }
@@ -2776,37 +2836,34 @@ function conflictErrorMessage(cause: unknown): string {
 .mdbx2-snapshot-prune-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .mdbx2-snapshot-prune-actions m3e-button { min-height: 44px; }
 .mdbx2-snapshot-error { margin: 0 16px 12px; }
-.mdbx2-snapshot-refresh-required { min-height: 56px; border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); display: flex; align-items: center; gap: 8px; padding: 12px 16px; color: var(--md-sys-color-on-tertiary-container, var(--app-text)); background: var(--md-sys-color-tertiary-container, var(--app-surface-high)); }
+.mdbx2-snapshot-refresh-required { min-height: 56px; display: flex; align-items: center; gap: 8px; padding: 12px 16px; color: var(--md-sys-color-on-tertiary-container, var(--app-text)); background: var(--md-sys-color-tertiary-container, var(--app-surface-high)); }
 .mdbx2-snapshot-refresh-required m3e-icon { flex: 0 0 24px; --m3e-icon-size: 20px; }
-.mdbx2-snapshot-list { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
-.mdbx2-snapshot-row { min-width: 0; width: 100%; --m3e-list-item-two-line-height: 72px; }
+.mdbx2-snapshot-list { display: grid; gap: 3px; padding: 4px 8px; }
+.mdbx2-snapshot-row { min-width: 0; width: 100%; --m3e-list-item-two-line-height: 72px; border-radius: 14px; --m3e-list-item-container-color: var(--md-sys-color-surface-container); }
 .mdbx2-snapshot-row > strong { font-weight: 500; overflow-wrap: anywhere; }
 .mdbx2-snapshot-row:last-child { border-bottom: 0; }
 .mdbx2-snapshot-row.selected {  --m3e-list-item-container-color: var(--md-sys-color-secondary-container, var(--app-selected));  }
 .mdbx2-snapshot-row:disabled { cursor: progress; opacity: .72; }
 .mdbx2-snapshot-row time { color: var(--app-muted); font-size: .78rem; white-space: nowrap; }
 .mdbx2-snapshot-icon,
-.mdbx2-snapshot-confirm-icon { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; color: var(--app-primary); background: var(--md-sys-color-surface-container-high, var(--app-surface-high)); }
+.mdbx2-snapshot-confirm-icon { width: 32px; height: 32px; border-radius: 999px; display: grid; place-items: center; color: var(--app-primary); background: var(--md-sys-color-surface-container-high, var(--app-surface-high)); }
 .mdbx2-snapshot-row.integrity-failed .mdbx2-snapshot-icon,
 .mdbx2-snapshot-confirm-icon { color: var(--md-sys-color-on-error-container, var(--app-text)); background: var(--md-sys-color-error-container, var(--app-surface-high)); }
 .mdbx2-snapshot-icon m3e-icon,
 .mdbx2-snapshot-confirm-icon m3e-icon { --m3e-icon-size: 20px; }
-.mdbx2-snapshot-detail { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); display: grid; gap: 12px; padding: 12px 16px; background: var(--md-sys-color-surface-container-low, var(--app-surface)); }
+.mdbx2-snapshot-detail { display: grid; gap: 12px; padding: 12px 16px; background: var(--md-sys-color-surface-container-low, var(--app-surface)); }
 .mdbx2-snapshot-facts { display: flex; flex-wrap: wrap; gap: 8px 16px; color: var(--app-muted); }
 .mdbx2-snapshot-facts span { min-height: 32px; display: inline-flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
 .mdbx2-snapshot-facts span.error { color: var(--md-sys-color-error, #ba1a1a); }
 .mdbx2-snapshot-facts m3e-icon { --m3e-icon-size: 20px; }
-.mdbx2-snapshot-structure { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); border-bottom: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); margin-inline: -16px; }
 .mdbx2-snapshot-structure-toolbar { display: grid; gap: 8px; padding: 12px 16px; }
-.mdbx2-snapshot-structure-toolbar > div { width: fit-content; max-width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border: 1px solid var(--md-sys-color-outline, var(--app-outline)); border-radius: 8px; overflow: hidden; }
-.mdbx2-snapshot-structure-toolbar button { min-height: 44px; border: 0; padding: 0 14px; color: var(--app-text); background: transparent; cursor: pointer; font: inherit; font-weight: 600; }
-.mdbx2-snapshot-structure-toolbar button + button { border-left: 1px solid var(--md-sys-color-outline, var(--app-outline)); }
+.mdbx2-snapshot-structure-toolbar > div { width: fit-content; max-width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 4px; border-radius: 24px; background: var(--md-sys-color-surface-container-high); overflow: hidden; }
+.mdbx2-snapshot-structure-toolbar button { min-height: 44px; border: 0; padding: 0 14px; color: var(--app-text); background: transparent; cursor: pointer; font: inherit; font-weight: 600; border-radius: 20px; }
 .mdbx2-snapshot-structure-toolbar button.active { color: var(--md-sys-color-on-secondary-container, var(--app-text)); background: var(--md-sys-color-secondary-container, var(--app-selected)); }
 .mdbx2-snapshot-structure-toolbar button:focus-visible { outline: 3px solid color-mix(in srgb, var(--app-primary) 45%, transparent); outline-offset: -3px; }
-.mdbx2-snapshot-structure-grid { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); display: grid; grid-template-columns: minmax(0, 1fr); }
-.mdbx2-snapshot-structure-grid.compare { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.mdbx2-snapshot-structure-side { min-width: 0; }
-.mdbx2-snapshot-structure-side + .mdbx2-snapshot-structure-side { border-left: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
+.mdbx2-snapshot-structure-grid { display: grid; grid-template-columns: minmax(0, 1fr); }
+.mdbx2-snapshot-structure-grid.compare { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.mdbx2-snapshot-structure-side { min-width: 0; border-radius: 16px; overflow: hidden; background: var(--md-sys-color-surface-container); }
 .mdbx2-snapshot-structure-side > header { min-height: 56px; display: grid; align-content: center; gap: 2px; padding: 8px 12px; background: var(--md-sys-color-surface-container, var(--app-surface-high)); }
 .mdbx2-snapshot-node-list { max-height: 320px; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
 .mdbx2-snapshot-node { min-height: 56px; border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 8px 12px; }
@@ -2821,21 +2878,21 @@ function conflictErrorMessage(cause: unknown): string {
 .mdbx2-snapshot-node-status { white-space: nowrap; font-weight: 600; }
 .mdbx2-snapshot-structure-empty { min-height: 56px; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 12px; color: var(--app-muted); text-align: center; }
 .mdbx2-snapshot-structure-empty m3e-icon { --m3e-icon-size: 20px; }
-.mdbx2-snapshot-structure-side > m3e-button { width: 100%; min-height: 44px; border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
-.mdbx2-snapshot-integrity-warning { border: 1px solid var(--md-sys-color-error, #ba1a1a); border-radius: 8px; display: grid; grid-template-columns: 32px minmax(0, 1fr); align-items: center; gap: 12px; padding: 12px; color: var(--md-sys-color-on-error-container, var(--app-text)); background: var(--md-sys-color-error-container, var(--app-surface-high)); }
+.mdbx2-snapshot-structure-side > m3e-button { width: 100%; min-height: 44px; }
+.mdbx2-snapshot-integrity-warning { border-radius: 8px; display: grid; grid-template-columns: 32px minmax(0, 1fr); align-items: center; gap: 12px; padding: 12px; color: var(--md-sys-color-on-error-container, var(--app-text)); background: var(--md-sys-color-error-container, var(--app-surface-high)); }
 .mdbx2-snapshot-integrity-warning > m3e-icon { --m3e-icon-size: 20px; }
 .mdbx2-snapshot-integrity-warning small { color: inherit; opacity: .82; }
 .mdbx2-snapshot-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .mdbx2-snapshot-actions m3e-button,
 .mdbx2-snapshot-confirm-actions m3e-button { min-height: 44px; }
 .mdbx2-snapshot-delete { color: var(--md-sys-color-error, #ba1a1a); }
-.mdbx2-snapshot-confirmation { border: 1px solid var(--md-sys-color-error, var(--app-outline)); border-radius: 8px; display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px; color: var(--md-sys-color-on-error-container, var(--app-text)); background: var(--md-sys-color-error-container, var(--app-surface-high)); }
+.mdbx2-snapshot-confirmation { border-radius: 8px; display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px; color: var(--md-sys-color-on-error-container, var(--app-text)); background: var(--md-sys-color-error-container, var(--app-surface-high)); }
 .mdbx2-snapshot-confirmation small { color: inherit; opacity: .82; }
 .mdbx2-snapshot-confirm-actions { display: flex; align-items: center; gap: 8px; }
-.mdbx2-snapshot-empty { min-height: 56px; border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); display: flex; align-items: center; justify-content: center; gap: 8px; padding: 12px 16px; color: var(--app-muted); text-align: center; }
+.mdbx2-snapshot-empty { min-height: 56px; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 12px 16px; color: var(--app-muted); text-align: center; }
 .mdbx2-snapshot-empty m3e-icon { --m3e-icon-size: 20px; }
-.mdbx2-snapshot-more { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); display: flex; justify-content: center; padding: 4px 12px; }
-.mdbx2-conflict-panel { border: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); border-radius: 8px; overflow: hidden; background: var(--md-sys-color-surface-container-lowest, var(--app-surface)); }
+.mdbx2-snapshot-more { display: flex; justify-content: center; padding: 4px 12px; }
+.mdbx2-conflict-panel { border: 0; border-radius: 20px; overflow: hidden; background: var(--md-sys-color-surface-container-low, var(--app-surface)); }
 .mdbx2-conflict-header { min-height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 16px; }
 .mdbx2-conflict-header > div,
 .mdbx2-conflict-copy,
@@ -2845,31 +2902,31 @@ function conflictErrorMessage(cause: unknown): string {
 .mdbx2-conflict-copy small,
 .mdbx2-conflict-detail small,
 .mdbx2-conflict-confirmation small { color: var(--app-muted); overflow-wrap: anywhere; }
-.mdbx2-conflict-list { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
-.mdbx2-conflict-row { min-width: 0; width: 100%; --m3e-list-item-two-line-height: 72px; }
+.mdbx2-conflict-list { display: grid; gap: 3px; padding: 4px 8px; }
+.mdbx2-conflict-row { min-width: 0; width: 100%; --m3e-list-item-two-line-height: 72px; border-radius: 14px; --m3e-list-item-container-color: var(--md-sys-color-surface-container); }
 .mdbx2-conflict-row > strong { font-weight: 500; overflow-wrap: anywhere; }
 .mdbx2-conflict-row:last-child { border-bottom: 0; }
 .mdbx2-conflict-row.selected {  --m3e-list-item-container-color: var(--md-sys-color-secondary-container, var(--app-selected));  }
 .mdbx2-conflict-row:disabled { cursor: progress; opacity: .72; }
 .mdbx2-conflict-row time { color: var(--app-muted); font-size: .78rem; white-space: nowrap; }
 .mdbx2-conflict-icon,
-.mdbx2-conflict-confirm-icon { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; color: var(--md-sys-color-on-error-container, var(--app-text)); background: var(--md-sys-color-error-container, var(--app-surface-high)); }
+.mdbx2-conflict-confirm-icon { width: 32px; height: 32px; border-radius: 999px; display: grid; place-items: center; color: var(--md-sys-color-on-error-container, var(--app-text)); background: var(--md-sys-color-error-container, var(--app-surface-high)); }
 .mdbx2-conflict-icon m3e-icon,
 .mdbx2-conflict-confirm-icon m3e-icon { --m3e-icon-size: 20px; }
-.mdbx2-conflict-detail { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); padding: 12px 16px; display: grid; gap: 12px; background: var(--md-sys-color-surface-container-low, var(--app-surface)); }
+.mdbx2-conflict-detail { padding: 12px 16px; display: grid; gap: 12px; background: var(--md-sys-color-surface-container-low, var(--app-surface)); }
 .mdbx2-conflict-fields { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; }
-.mdbx2-conflict-fields li { max-width: 100%; border: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); border-radius: 8px; padding: 6px 10px; overflow-wrap: anywhere; background: var(--md-sys-color-surface-container-high, var(--app-surface-high)); }
+.mdbx2-conflict-fields li { max-width: 100%; border-radius: 8px; padding: 6px 10px; overflow-wrap: anywhere; background: var(--md-sys-color-surface-container-high, var(--app-surface-high)); }
 .mdbx2-conflict-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .mdbx2-conflict-actions m3e-button,
 .mdbx2-conflict-confirm-actions m3e-button { min-height: 44px; }
-.mdbx2-conflict-confirmation { border: 1px solid var(--md-sys-color-error, var(--app-outline)); border-radius: 8px; display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px; color: var(--md-sys-color-on-error-container, var(--app-text)); background: var(--md-sys-color-error-container, var(--app-surface-high)); }
+.mdbx2-conflict-confirmation { border-radius: 8px; display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px; color: var(--md-sys-color-on-error-container, var(--app-text)); background: var(--md-sys-color-error-container, var(--app-surface-high)); }
 .mdbx2-conflict-confirmation small { color: inherit; opacity: .82; }
 .mdbx2-conflict-confirm-actions { display: flex; align-items: center; gap: 8px; }
 .mdbx2-conflict-empty { min-height: 56px; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 12px 16px; color: var(--app-muted); text-align: center; }
 .mdbx2-conflict-empty m3e-icon { --m3e-icon-size: 20px; }
-.mdbx2-conflict-more { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); display: flex; justify-content: center; padding: 4px 12px; }
+.mdbx2-conflict-more { display: flex; justify-content: center; padding: 4px 12px; }
 .mdbx2-conflict-error { margin: 0 16px 12px; }
-.mdbx2-history-panel { border: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); border-radius: 8px; overflow: hidden; background: var(--md-sys-color-surface-container-lowest, var(--app-surface)); }
+.mdbx2-history-panel { border: 0; border-radius: 20px; overflow: hidden; background: var(--md-sys-color-surface-container-low, var(--app-surface)); }
 .mdbx2-history-header { min-height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 16px; }
 .mdbx2-history-header > div,
 .mdbx2-history-copy,
@@ -2879,20 +2936,20 @@ function conflictErrorMessage(cause: unknown): string {
 .mdbx2-history-copy small,
 .mdbx2-history-detail small,
 .mdbx2-diff-row small { color: var(--app-muted); overflow-wrap: anywhere; }
-.mdbx2-history-list { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
-.mdbx2-history-row { min-width: 0; width: 100%; --m3e-list-item-two-line-height: 72px; }
+.mdbx2-history-list { display: grid; gap: 3px; padding: 4px 8px; }
+.mdbx2-history-row { min-width: 0; width: 100%; --m3e-list-item-two-line-height: 72px; border-radius: 14px; --m3e-list-item-container-color: var(--md-sys-color-surface-container); }
 .mdbx2-history-row > strong { font-weight: 500; overflow-wrap: anywhere; }
 .mdbx2-history-row:last-child { border-bottom: 0; }
 .mdbx2-history-row.selected {  --m3e-list-item-container-color: var(--md-sys-color-secondary-container, var(--app-selected));  }
 .mdbx2-history-row:disabled { cursor: progress; opacity: .72; }
 .mdbx2-history-row time { color: var(--app-muted); font-size: .78rem; white-space: nowrap; }
-.mdbx2-history-icon { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; color: var(--app-primary); background: var(--md-sys-color-surface-container-high, var(--app-surface-high)); }
+.mdbx2-history-icon { width: 32px; height: 32px; border-radius: 999px; display: grid; place-items: center; color: var(--app-primary); background: var(--md-sys-color-surface-container-high, var(--app-surface-high)); }
 .mdbx2-history-icon m3e-icon { --m3e-icon-size: 20px; }
-.mdbx2-history-detail { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); padding: 12px 16px; display: grid; gap: 12px; background: var(--md-sys-color-surface-container-low, var(--app-surface)); }
+.mdbx2-history-detail { padding: 12px 16px; display: grid; gap: 12px; background: var(--md-sys-color-surface-container-low, var(--app-surface)); }
 .mdbx2-diff-list { display: grid; gap: 8px; }
-.mdbx2-diff-row { min-height: 56px; border: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); border-radius: 8px; display: grid; grid-template-columns: 32px minmax(0, 1fr); align-items: center; gap: 12px; padding: 10px 12px; }
-.mdbx2-history-actions { min-height: 56px; border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-top: 12px; color: var(--app-muted); }
-.mdbx2-history-confirmation { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px 16px; background: var(--md-sys-color-error-container, var(--app-surface-high)); color: var(--md-sys-color-on-error-container, var(--app-text)); }
+.mdbx2-diff-row { min-height: 56px; border-radius: 16px; display: grid; grid-template-columns: 32px minmax(0, 1fr); align-items: center; gap: 12px; padding: 10px 12px; background: var(--md-sys-color-surface-container); }
+.mdbx2-history-actions { min-height: 56px; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-top: 12px; color: var(--app-muted); }
+.mdbx2-history-confirmation { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px 16px; background: var(--md-sys-color-error-container, var(--app-surface-high)); color: var(--md-sys-color-on-error-container, var(--app-text)); }
 .mdbx2-history-confirmation > div:nth-child(2) { min-width: 0; display: grid; gap: 4px; }
 .mdbx2-history-confirmation small { overflow-wrap: anywhere; }
 .mdbx2-history-confirm-icon { width: 32px; height: 32px; display: grid; place-items: center; color: var(--md-sys-color-on-error-container, var(--app-text)); }
@@ -2900,7 +2957,7 @@ function conflictErrorMessage(cause: unknown): string {
 .mdbx2-history-confirm-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .mdbx2-history-empty { min-height: 56px; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 12px 16px; color: var(--app-muted); text-align: center; }
 .mdbx2-history-empty m3e-icon { --m3e-icon-size: 20px; }
-.mdbx2-history-more { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); display: flex; justify-content: center; padding: 4px 12px; }
+.mdbx2-history-more { display: flex; justify-content: center; padding: 4px 12px; }
 .mdbx2-history-error { margin: 0 16px 12px; }
 code { overflow-wrap: anywhere; font-family: ui-monospace, "Cascadia Code", Consolas, monospace; }
 @container (max-width: 44rem) {
@@ -2915,8 +2972,6 @@ code { overflow-wrap: anywhere; font-family: ui-monospace, "Cascadia Code", Cons
   .mdbx2-mode-picker > div,
   .mdbx2-inspection,
   .mdbx2-runtime-summary { grid-template-columns: 1fr; }
-  .mdbx2-inspection span + span,
-  .mdbx2-runtime-summary span + span { border-left: 0; border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
   .mdbx2-progress { align-items: stretch; flex-direction: column; }
   .mdbx2-progress progress { width: 100%; }
   .mdbx2-diagnostics-header { align-items: stretch; flex-direction: column; }
@@ -2928,18 +2983,15 @@ code { overflow-wrap: anywhere; font-family: ui-monospace, "Cascadia Code", Cons
   .mdbx2-health-repair-row { grid-template-columns: 40px minmax(0, 1fr); }
   .mdbx2-health-repair-row > strong { grid-column: 2; white-space: normal; }
   .mdbx2-health-repair-choice-copy { grid-template-columns: minmax(0, 1fr); }
-  .mdbx2-health-repair-choice-copy > div + div { border-left: 0; border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
   .mdbx2-health-repair-actions { align-items: stretch; flex-direction: column; }
   .mdbx2-health-repair-actions > m3e-button { width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; }
   .mdbx2-health-repair-review-counts { grid-template-columns: minmax(0, 1fr); }
-  .mdbx2-health-repair-review-counts > div + div { border-left: 0; border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
   .mdbx2-health-guidance-icon { grid-row: 1 / 3; }
   .mdbx2-health-guidance-severity { grid-column: 2; justify-self: start; white-space: normal; }
   .mdbx2-health-guidance-chevron { grid-column: 3; grid-row: 1 / 3; align-self: center; }
   .mdbx2-health-guidance-body { padding-left: 16px; }
   .mdbx2-health-guidance-body > m3e-button { justify-self: stretch; }
   .mdbx2-diagnostics-key-facts { grid-template-columns: minmax(0, 1fr); }
-  .mdbx2-diagnostics-key-facts > div + div { border-left: 0; border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
   .mdbx2-diagnostics-category-row { grid-template-columns: 32px minmax(0, 1fr); }
   .mdbx2-diagnostics-category-count { grid-column: 2; white-space: normal; }
   .mdbx2-diagnostics-stat-groups dl { grid-template-columns: minmax(0, 1fr); }
@@ -2947,12 +2999,10 @@ code { overflow-wrap: anywhere; font-family: ui-monospace, "Cascadia Code", Cons
   .mdbx2-tiga-overview { grid-template-columns: 44px minmax(0, 1fr); }
   .mdbx2-tiga-profile-badge { grid-column: 2; justify-self: start; }
   .mdbx2-tiga-key-facts { grid-template-columns: minmax(0, 1fr); }
-  .mdbx2-tiga-key-facts > div + div { border-left: 0; border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
   .mdbx2-tiga-policy-groups dl { grid-template-columns: minmax(0, 1fr); }
   .mdbx2-collection-header { align-items: stretch; flex-direction: column; }
   .mdbx2-collection-header-actions { align-items: stretch; flex-direction: column; }
   .mdbx2-collection-tabs { grid-template-columns: minmax(0, 1fr); }
-  .mdbx2-collection-tabs button + button { border-left: 0; border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
   .mdbx2-collection-editor { grid-template-columns: 32px minmax(0, 1fr); }
   .mdbx2-collection-editor-field,
   .mdbx2-collection-editor-actions { grid-column: 1 / -1; }
@@ -2972,7 +3022,6 @@ code { overflow-wrap: anywhere; font-family: ui-monospace, "Cascadia Code", Cons
   .mdbx2-snapshot-row time { grid-column: 2; white-space: normal; }
   .mdbx2-snapshot-structure-toolbar > div { width: 100%; }
   .mdbx2-snapshot-structure-grid.compare { grid-template-columns: minmax(0, 1fr); }
-  .mdbx2-snapshot-structure-side + .mdbx2-snapshot-structure-side { border-left: 0; border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
   .mdbx2-snapshot-node { grid-template-columns: 24px minmax(0, 1fr); }
   .mdbx2-snapshot-node-status { grid-column: 2; white-space: normal; }
   .mdbx2-snapshot-actions { grid-template-columns: minmax(0, 1fr); }
@@ -2990,5 +3039,12 @@ code { overflow-wrap: anywhere; font-family: ui-monospace, "Cascadia Code", Cons
   .mdbx2-history-actions { align-items: stretch; flex-direction: column; }
   .mdbx2-history-confirmation { grid-template-columns: 32px minmax(0, 1fr); }
   .mdbx2-history-confirm-actions { grid-column: 1 / -1; align-items: stretch; flex-direction: column; }
+}
+
+@media (forced-colors: active) {
+  .mdbx2-snapshot-structure-toolbar button { border: 1px solid ButtonText; }
+  .mdbx2-snapshot-structure-toolbar button.active { border-color: Highlight; color: Highlight; }
+  :is(.mdbx2-snapshot-row, .mdbx2-conflict-row, .mdbx2-history-row).selected { outline: 2px solid Highlight; outline-offset: -2px; }
+  :is(.mdbx2-snapshot-integrity-warning, .mdbx2-snapshot-confirmation, .mdbx2-conflict-confirmation, .mdbx2-history-confirmation, .mdbx2-health-repair-delete-confirmation) { outline: 1px solid CanvasText; outline-offset: -1px; }
 }
 </style>

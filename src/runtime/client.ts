@@ -1,4 +1,5 @@
 import { translateRuntimeError } from "../i18n/runtime";
+import type { Mdbx2ConflictDecision, Mdbx2ConflictReview, Mdbx2ReviewedConflictResult } from '../providers/mdbx2/native-contract';
 import type { BitwardenPendingTransfer } from '../core/bitwarden-batch-transfer';
 import type { Mdbx2FileExportBegin, Mdbx2FileExportChunk } from "./messages";
 import { UNSUPPORTED_COMMAND_ERROR } from "./messages";
@@ -39,11 +40,28 @@ function runtimeConnectionError(error: unknown): unknown {
     : error;
 }
 
+async function boundedStartupRead<T>(request: Extract<ExtensionRequest, { type: 'RUNTIME_INFO' | 'VAULT_STATUS' }>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    // A listener can keep its port open forever. Only the startup reads have a
+    // deadline; a timeout is an unknown result, never a reason to replay writes
+    // or publish an empty vault. Late responses cannot complete a later check.
+    return await Promise.race([
+      chrome.runtime.sendMessage(request) as Promise<T>,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new ExtensionRuntimeError(
+          translateRuntimeError('暂时无法连接 Monica 后台，请稍后重新打开页面。'), 'RUNTIME_UNAVAILABLE'
+        )), 15_000);
+      })
+    ]);
+  } finally { if (timer !== undefined) clearTimeout(timer); }
+}
+
 async function probeRuntime(): Promise<ExtensionResponse<RuntimeInfo>> {
   // Only this secret-free, read-only probe is replayed while the worker wakes.
   const delays = [100, 250, 500, 1000, 2000];
   for (let attempt = 0; ; attempt++) {
-    try { return await chrome.runtime.sendMessage({ type: 'RUNTIME_INFO' }); }
+    try { return await boundedStartupRead({ type: 'RUNTIME_INFO' }); }
     catch (error) {
       runtimeChecked = false;
       if (!transportFailure(error) || attempt >= delays.length) throw runtimeConnectionError(error);
@@ -97,14 +115,17 @@ async function send<T>(request: ExtensionRequest): Promise<T> {
   // verify the user against the vault, so they recheck like password-bearing commands.
   await checkRuntime(request.type === "VAULT_UNLOCK_HELLO" || request.type === "PASSKEY_VERIFY_HELLO" || carriesSecretMaterial(request));
   let response: ExtensionResponse<T>;
-  try { response = await chrome.runtime.sendMessage(request); }
+  const dispatch = () => request.type === 'VAULT_STATUS'
+    ? boundedStartupRead<ExtensionResponse<T>>(request)
+    : chrome.runtime.sendMessage(request) as Promise<ExtensionResponse<T>>;
+  try { response = await dispatch(); }
   catch (error) {
     runtimeChecked = false;
     // A status read may race worker suspension after a successful version check.
     // Writes, unlocks, authenticator counters and prompts are never replayed.
     if (request.type !== 'VAULT_STATUS' || !transportFailure(error)) throw runtimeConnectionError(error);
     await checkRuntime(true);
-    try { response = await chrome.runtime.sendMessage(request); }
+    try { response = await dispatch(); }
     catch (retryError) { throw runtimeConnectionError(retryError); }
   }
   return checkResponse(response);
@@ -116,6 +137,8 @@ export const vaultClient = {
   browseOneDrive: (input: OneDriveBrowserInput) => send<OneDriveBrowserPage>({ type: "ONEDRIVE_BROWSE", input }),
   openKeePassOneDrive: (input: KeePassOneDriveConnectInput) => send<KeePassOneDriveConnectResult>({ type: "KEEPASS_ONEDRIVE_OPEN", input }),
   status: () => send<VaultStatusResponse>({ type: "VAULT_STATUS" }),
+  getPasskeyPrfCreationEnabled: () => send<boolean>({ type: 'VAULT_PASSKEY_PRF_CREATION_GET' }),
+  setPasskeyPrfCreationEnabled: (enabled: boolean) => send<boolean>({ type: 'VAULT_PASSKEY_PRF_CREATION_SET', enabled }),
   getAutoLockMinutes: () => send<number>({ type: 'VAULT_AUTO_LOCK_GET' }),
   setAutoLockMinutes: (minutes: number) => send<number>({ type: 'VAULT_AUTO_LOCK_SET', minutes }),
   setup: (masterPassword: string) => send<VaultItem[]>({ type: "VAULT_SETUP", masterPassword }),
@@ -131,6 +154,8 @@ export const vaultClient = {
     if (result.format !== 'encrypted') throw new Error('Invalid export result');
     return result.backup;
   },
+  checkUnifiedBackup: (token: string) => send<true>({ type: 'VAULT_UNIFIED_BACKUP_CHECK', token }),
+  restoreIndependentBackup: (backup: EncryptedVaultBackup, backupPassword: string) => send<VaultItem[]>({ type: 'VAULT_RESTORE_ENCRYPTED', backup, backupPassword, independent: true }),
   authenticatedExport: (input: import('../security/authenticated-export').VaultExportInput) => send<import('../security/authenticated-export').VaultExportResult>({ type: 'VAULT_AUTHENTICATED_EXPORT', input }),
   storageOverview: () => send<import('../security/vault-recovery').VaultStorageOverview>({ type: 'VAULT_STORAGE_OVERVIEW' }),
   clearRecoveryCopies: () => send<void>({ type: 'VAULT_RECOVERY_CLEAR', confirmed: true }),
@@ -225,7 +250,9 @@ export const vaultClient = {
   listProviders: () => send<ProviderAccount[]>({ type: "PROVIDER_LIST" }),
   providerQueueStatus: () => send<Array<{ providerId: string; pending: number; failed: number; recovering?: number; maxAttempts: number; lastError?: string }>>({ type: "PROVIDER_QUEUE_STATUS" }),
   listProviderConflicts: (providerId?: string) => send<ProviderConflictSummary[]>({ type: "PROVIDER_CONFLICT_LIST", providerId }),
-  resolveProviderConflict: (conflictId: string, resolution: ProviderConflictResolution) => send<void>({ type: "PROVIDER_CONFLICT_RESOLVE", conflictId, resolution }),
+  resolveProviderConflict: (conflictId: string, resolution: ProviderConflictResolution) => send<string[] | void>({ type: "PROVIDER_CONFLICT_RESOLVE", conflictId, resolution }),
+  inspectNativeDraft: (conflictId: string) => send<VaultItem[]>({ type: "PROVIDER_CONFLICT_RESOLVE", conflictId, resolution: 'inspect-draft' }),
+  queryNativeRecovery: (conflictId: string) => send<import('../core/model').NativeRecoverySource[]>({ type: "PROVIDER_CONFLICT_RESOLVE", conflictId, resolution: 'query-recovery' }),
   exportProviderDiagnostics: () => send<ProviderDiagnosticExport>({ type: "PROVIDER_DIAGNOSTIC_EXPORT" }),
   testWebDav: (config: MonicaWebDavConfig, providerId?: string) => send<void>({ type: "WEBDAV_TEST", config, providerId }),
   saveWebDav: (name: string, config: MonicaWebDavConfig, providerId?: string, isDefaultSaveTarget = false) =>
@@ -334,6 +361,8 @@ export const vaultClient = {
   deleteMdbx2Snapshot: (providerId: string, operationId: string, snapshotId: string) => send<Mdbx2SnapshotDeleteResult>({ type: "MDBX2_SNAPSHOT_DELETE", providerId, operationId, snapshotId }),
   restoreMdbx2Snapshot: (providerId: string, operationId: string, snapshotId: string) => send<Mdbx2SnapshotRestoreResult>({ type: "MDBX2_SNAPSHOT_RESTORE", providerId, operationId, snapshotId }),
   listMdbx2Conflicts: (providerId: string, input: { pageSize?: number; cursor?: string } = {}) => send<Mdbx2ConflictSummaryPage>({ type: "MDBX2_CONFLICT_LIST", providerId, ...input }),
+  reviewMdbx2Conflict: (providerId: string, conflictId: string) => send<Mdbx2ConflictReview>({ type:'MDBX2_CONFLICT_REVIEW', providerId, conflictId }),
+  resolveReviewedMdbx2Conflict: (providerId: string, decision: Mdbx2ConflictDecision) => send<Mdbx2ReviewedConflictResult>({ type:'MDBX2_CONFLICT_REVIEW_RESOLVE', providerId, decision }),
   resolveMdbx2Conflict: (providerId: string, operationId: string, conflictId: string, choice: Mdbx2ConflictResolutionChoice) => send<Mdbx2ConflictResolutionResult>({ type: "MDBX2_CONFLICT_RESOLVE", providerId, operationId, conflictId, choice }),
   transferProviderAttachment: (input: ProviderAttachmentTransferRequest) => send<ProviderAttachmentTransferResult>({ type: "PROVIDER_ATTACHMENT_TRANSFER", ...input }),
   listProviderAttachments: (providerId: string, itemId: string, input: { pageSize?: number; cursor?: string } = {}) => send<ProviderAttachmentPage>({ type: "PROVIDER_ATTACHMENT_LIST", providerId, itemId, ...input }),

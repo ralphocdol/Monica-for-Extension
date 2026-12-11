@@ -1,3 +1,5 @@
+import { validateAssertionExtensions } from './assertion-extensions';
+import { validateRegistrationPrf } from './registration-prf';
 import type { PasskeyRequest } from "../runtime/messages";
 
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
@@ -27,6 +29,7 @@ export function validatePasskeyRequest(input: unknown): PasskeyRequest {
       discoverable: optionalBoolean(value.discoverable),
       userVerificationRequired: optionalBoolean(value.userVerificationRequired),
       credProps: optionalBoolean(value.credProps),
+      prf: validateRegistrationPrf(value.prf),
       timeoutMs: optionalTimeout(value.timeoutMs)
     };
   }
@@ -36,6 +39,7 @@ export function validatePasskeyRequest(input: unknown): PasskeyRequest {
       challenge,
       rpId,
       allowCredentialIds: boundedCredentialIds(value.allowCredentialIds),
+      extensions: validateAssertionExtensions(value.extensions, boundedCredentialIds(value.allowCredentialIds)),
       userVerification: optionalUserVerification(value.userVerification),
       timeoutMs: optionalTimeout(value.timeoutMs)
     };

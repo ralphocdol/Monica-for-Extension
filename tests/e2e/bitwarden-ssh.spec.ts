@@ -1,5 +1,7 @@
-import { chooseOption, dialogContent } from "./fixtures/material";
-import { chromium, expect, test, type BrowserContext, type Page, type Route } from "@playwright/test";
+import { launchTestContext } from './fixtures/edge';
+import { chooseItemAction } from './fixtures/item-menu';
+import { chooseOption, dialogContent, editorTypeControl } from "./fixtures/material";
+import { expect, test, type BrowserContext, type Page, type Route } from "@playwright/test";
 import path from "node:path";
 import { BitwardenClient } from "../../src/providers/bitwarden/bitwarden-client";
 import { decryptBitwardenString, deriveBitwardenMasterKey, encryptBitwardenString, stretchBitwardenMasterKey, type BitwardenSymmetricKey } from "../../src/providers/bitwarden/bitwarden-crypto";
@@ -26,7 +28,7 @@ test("Bitwarden SSH keeps native Type 5 data and creates Android-compatible fall
   const server = await createSshServer();
   try {
     const extensionPath = path.resolve("dist");
-    context = await chromium.launchPersistentContext(testInfo.outputPath("bitwarden-ssh-profile"), {
+    context = await launchTestContext(testInfo.outputPath("bitwarden-ssh-profile"), {
       channel: "chromium",
       headless: true, locale: "zh-CN",
       colorScheme: "dark",
@@ -55,7 +57,7 @@ test("Bitwarden SSH keeps native Type 5 data and creates Android-compatible fall
 
     await manager.reload();
     await openLoginSection(manager);
-    await manager.locator(".vault-list-card .item-card").filter({ hasText: "Native SSH" }).getByRole("button", { name: "编辑登录项" }).click();
+    await chooseItemAction(manager.locator(".vault-list-card .item-card").filter({ hasText: "Native SSH" }), 'edit');
     const nativeDialog = dialogContent(manager, { name: "编辑SSH 密钥" });
     await nativeDialog.locator("[slot=\"header\"]").filter({ hasText: "密钥信息与高级设置" }).click();
     await expect(nativeDialog.getByText("Bitwarden 原生 SSH Cipher（Type 5）", { exact: false })).toBeVisible();
@@ -75,7 +77,7 @@ test("Bitwarden SSH keeps native Type 5 data and creates Android-compatible fall
 
     await manager.reload();
     await openLoginSection(manager);
-    await manager.locator(".vault-list-card .item-card").filter({ hasText: "Native SSH" }).getByRole("button", { name: "编辑登录项" }).click();
+    await chooseItemAction(manager.locator(".vault-list-card .item-card").filter({ hasText: "Native SSH" }), 'edit');
     await manager.locator(".editor-disclosure [slot=\"header\"]").filter({ hasText: "密钥信息与高级设置" }).click();
     await expect(manager.getByLabel("密钥位数", { exact: true })).toHaveValue("256");
     await expect(manager.getByLabel("注释", { exact: true })).toHaveValue("local encrypted metadata");
@@ -85,7 +87,7 @@ test("Bitwarden SSH keeps native Type 5 data and creates Android-compatible fall
     // The heading follows the chosen item type ("添加密码" → "添加SSH 密钥").
     const createDialog = dialogContent(manager, { name: /^添加/ });
     await createDialog.getByLabel("名称 *", { exact: true }).fill("Fallback SSH");
-    await chooseOption(createDialog.getByRole("combobox", { name: "项目类型", exact: true }), "SSH_KEY");
+    await chooseOption(editorTypeControl(createDialog, '项目类型'), "SSH_KEY");
     await createDialog.locator("[slot=\"header\"]").filter({ hasText: "密钥信息与高级设置" }).click();
     await expect(createDialog.getByText("保存到 Bitwarden 时将使用 Monica Android 兼容格式", { exact: false })).toBeVisible();
     await createDialog.getByLabel("算法", { exact: true }).fill("RSA");
@@ -110,7 +112,7 @@ test("Bitwarden SSH keeps native Type 5 data and creates Android-compatible fall
 
     await manager.reload();
     await openLoginSection(manager);
-    await manager.locator(".vault-list-card .item-card").filter({ hasText: "Fallback SSH" }).getByRole("button", { name: "编辑登录项" }).click();
+    await chooseItemAction(manager.locator(".vault-list-card .item-card").filter({ hasText: "Fallback SSH" }), 'edit');
     const fallbackDialog = dialogContent(manager, { name: "编辑SSH 密钥" });
     await fallbackDialog.locator("[slot=\"header\"]").filter({ hasText: "密钥信息与高级设置" }).click();
     await expect(fallbackDialog.getByText("Monica Android 兼容格式（Type 1 + 加密字段）", { exact: false })).toBeVisible();

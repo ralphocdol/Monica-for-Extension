@@ -23,7 +23,9 @@ const archivePath = resolve(releaseDir, archiveName);
 const unpackedName = "monica-extension-unpacked";
 
 await verifyArtifacts(releaseDir);
-const verificationTempRoot = await realpath(tmpdir());
+// An explicit existing evidence root keeps both independent package builds for
+// audit, without filling the system drive or deleting protected task artifacts.
+const verificationTempRoot = await realpath(process.env.MONICA_PACKAGE_VERIFICATION_ROOT || tmpdir());
 const first = await mkdtemp(join(verificationTempRoot, "monica-release-a-"));
 const second = await mkdtemp(join(verificationTempRoot, "monica-release-b-"));
 try {
@@ -36,7 +38,7 @@ try {
   for (const directory of [first, second]) {
     const resolvedDirectory = await realpath(directory);
     assert(dirname(resolvedDirectory) === verificationTempRoot && /^monica-release-[ab]-/.test(basename(resolvedDirectory)), "Refusing to remove an unexpected verification directory.");
-    await rm(resolvedDirectory, { recursive: true, force: true });
+    if (!process.env.MONICA_PACKAGE_VERIFICATION_ROOT) await rm(resolvedDirectory, { recursive: true, force: true });
   }
 }
 console.log(`Verified ${sourceTreeClean ? "release" : "local development package"} ${archivePath}: hashes, inventory, contents and two independent packages are byte-identical.`);
@@ -50,7 +52,7 @@ async function verifyArtifacts(directory) {
 
   const entries = unzipSync(archiveBytes);
   for (const path of Object.keys(entries)) assert(!path.includes("\\") && !path.startsWith("/") && !path.split("/").includes(".."), `Unsafe ZIP path: ${path}`);
-  for (const required of ["manifest.json", "background.js", "content.js", "main-world.js", "index.html", "popup.html", "passkey-verify.html", "mdbx-offscreen.html", "mdbx-browser/offscreen.js", "mdbx-browser/engine-worker.js", "mdbx-browser/engine.js", "mdbx-browser/monica_mdbx2_browser.wasm", "mdbx-browser/BROWSER-BUILD.json", "mdbx-browser/THIRD-PARTY-NOTICES.json", "LICENSE", "RELEASE-METADATA.json", "SBOM.cdx.json", "THIRD-PARTY-LICENSES.json", "SECURITY-EVIDENCE.json"]) {
+  for (const required of ["manifest.json", "background.js", "content.js", "main-world.js", "index.html", "popup.html", "passkey-verify.html", "autofill-picker.html", "mdbx-offscreen.html", "mdbx-browser/offscreen.js", "mdbx-browser/engine-worker.js", "mdbx-browser/engine.js", "mdbx-browser/monica_mdbx2_browser.wasm", "mdbx-browser/BROWSER-BUILD.json", "mdbx-browser/THIRD-PARTY-NOTICES.json", "LICENSE", "RELEASE-METADATA.json", "SBOM.cdx.json", "THIRD-PARTY-LICENSES.json", "SECURITY-EVIDENCE.json"]) {
     assert(entries[required], `ZIP is missing ${required}.`);
   }
   verifyExtensionPages(entries);
@@ -119,7 +121,7 @@ async function compareArtifactSets(leftDirectory, rightDirectory) {
 }
 
 function verifyExtensionPages(entries) {
-  for (const pageName of ["index.html", "popup.html", "passkey-verify.html", "mdbx-offscreen.html"]) {
+  for (const pageName of ["index.html", "popup.html", "passkey-verify.html", "autofill-picker.html", "mdbx-offscreen.html"]) {
     const html = new TextDecoder().decode(entries[pageName]);
     const linkTags = html.match(/<link\b[^>]*>/gi) || [];
     assert(!linkTags.some((tag) => /\brel\s*=\s*["']modulepreload["']/i.test(tag)), `${pageName} contains a modulepreload link.`);

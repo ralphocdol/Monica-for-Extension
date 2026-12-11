@@ -41,8 +41,17 @@ for file in (root / "src").rglob("*"):
     text = file.read_text(encoding="utf-8")
     text = re.sub(r'''\.createElement\(["'][a-z][a-z0-9-]*["']\)''', "", text)
     text = re.sub(r'''\brole=["'][a-z][a-z0-9-]*["']''', "", text)
+    # Match the verifier: static button shape values are not icon names.
+    text = re.sub(r'''(<m3e-button\b[^<>]*?)\s+shape=(["'])(?:rounded|square)\2''', r"\1", text)
     used.update(re.findall(r'''["']([a-z][a-z0-9_]*)["']''', text))
-selected = sorted(used.intersection(symbols))
+# Retain the reviewed subset: persisted custom icons and data-driven names may
+# not occur as string literals in the current sources. Pruning needs a separate
+# compatibility audit, rather than happening as a side effect of adding icons.
+inventory_path = root / "scripts/icon-font-inventory.json"
+previous = set(json.loads(inventory_path.read_text(encoding="utf-8"))["symbols"]) if inventory_path.exists() else set()
+if previous.difference(symbols):
+    raise RuntimeError("Previously bundled icons are missing from the source font")
+selected = sorted(used.intersection(symbols) | previous)
 options = subset.Options()
 options.layout_closure = False
 options.recalc_timestamp = False

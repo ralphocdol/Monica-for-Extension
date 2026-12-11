@@ -42,7 +42,7 @@ async function completeBackup(testInfo: { outputPath: (name: string) => string }
 }
 
 async function openManager(testInfo: { outputPath: (name: string) => string }): Promise<{ context: BrowserContext; manager: Page }> {
-  const extensionPath = path.resolve("dist");
+  const extensionPath = path.resolve(process.env.MONICA_UX_EXTENSION || 'dist');
   const context = await launchTestContext(testInfo.outputPath("mdbx-first-import-profile"), {
     channel: "chromium",
     headless: true,
@@ -62,7 +62,7 @@ test("first-run choices stay separate from password forms and ordinary unlock", 
     const opened = await openManager(testInfo);
     context = opened.context;
     const manager = opened.manager;
-    await expect(manager.locator('.first-run-actions button')).toHaveCount(3);
+    await expect(manager.locator('.first-run-actions button')).toHaveCount(4);
     await expect(manager.locator('input[type="password"], .auth-form')).toHaveCount(0);
     await manager.screenshot({ path: testInfo.outputPath('first-run-choices.png') });
     await manager.getByRole("button", { name: "创建密码库", exact: true }).click();
@@ -76,9 +76,10 @@ test("first-run choices stay separate from password forms and ordinary unlock", 
     await expect(manager.locator('.first-run-actions')).toHaveCount(0);
     await expect(manager.getByText("将在独立工作副本上升级为 MDBX-2。原始文件不会被修改。").first()).toBeVisible();
     await manager.getByRole('button', { name: '返回', exact: true }).click();
-    await manager.getByRole("button", { name: "恢复插件备份", exact: true }).click();
+    await manager.getByRole("button", { name: "恢复备份", exact: true }).click();
     await expect(manager.locator('.first-run-actions')).toHaveCount(0);
-    await expect(manager.getByText("恢复插件状态（条目与密码源配置）。独立 MDBX 数据库需要单独的 MDBX 备份。").first()).toBeVisible();
+    await expect(manager.getByText("选择备份并核对内容，再确认恢复。原文件会保留。", { exact: true })).toBeVisible();
+    await expect(manager.getByRole('button', { name: '选择备份并恢复', exact: true })).toBeVisible();
     const locked = await manager.evaluate(async () => chrome.runtime.sendMessage({
       type: "MDBX2_VAULT_OPEN",
       input: {

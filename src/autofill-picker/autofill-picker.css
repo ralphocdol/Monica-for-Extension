@@ -1,0 +1,1398 @@
+html,
+body.autofill-picker-body,
+#autofill-picker-root {
+  width: 100%;
+  min-width: 0;
+  min-height: 100dvh;
+  margin: 0;
+  padding: 0;
+}
+
+body.autofill-picker-body {
+  overflow-x: clip;
+  background: var(--app-bg);
+  color: var(--app-text);
+}
+
+#autofill-picker-root m3e-theme {
+  display: block;
+  min-height: 100dvh;
+}
+
+/* Keep M3E control icons in explicit px so 200% text scaling never clips glyphs
+   inside fixed icon slots, while button containers grow gracefully with rem. */
+#autofill-picker-root m3e-button {
+  min-width: 44px;
+  min-height: 40px;
+  max-width: 100%;
+  border-radius: 999px;
+  --m3e-button-container-height: max(40px, 2.5rem);
+  --m3e-button-label-text-font-size: 0.875rem;
+  --m3e-button-label-text-font-weight: 600;
+  --m3e-button-label-text-line-height: 1.35;
+  --m3e-button-leading-space: 18px;
+  --m3e-button-trailing-space: 18px;
+  --m3e-button-icon-label-space: 7px;
+  --m3e-button-icon-size: 18px;
+}
+
+#autofill-picker-root m3e-icon-button {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  flex: 0 0 36px;
+  overflow: clip;
+  --m3e-icon-button-container-height: 36px;
+  --m3e-icon-button-default-leading-space: 7px;
+  --m3e-icon-button-default-trailing-space: 7px;
+  --m3e-icon-button-icon-size: 20px;
+}
+
+/* ---------------------------------------------------------------------------
+   Outer Tonal Canvas & Content-Hugging Material 3 Expressive Sheet
+   Hugs 1–3 results tightly with zero dead blank chasm; expands up to a clean
+   ceiling and scrolls internally when browsing many accounts.
+   --------------------------------------------------------------------------- */
+.picker-viewport {
+  --picker-spring: var(--m3e-spring-spatial, 240ms cubic-bezier(0.32, 0.72, 0, 1));
+  --picker-ease: var(--m3e-ease-effects, 150ms cubic-bezier(0.2, 0.7, 0.2, 1));
+  --picker-canvas: color-mix(
+    in srgb,
+    var(--md-sys-color-surface-container-high, var(--app-surface-high)) 64%,
+    var(--md-sys-color-surface, var(--app-bg))
+  );
+  --picker-sheet: var(--md-sys-color-surface, var(--app-bg));
+  --picker-card: var(--md-sys-color-surface-container-lowest, var(--app-surface));
+  --picker-control: var(--md-sys-color-surface-container-high, var(--app-surface-high));
+  --picker-subtle: var(--md-sys-color-surface-container-low, var(--app-surface));
+  --picker-hairline: color-mix(in srgb, var(--md-sys-color-outline-variant, var(--app-outline)) 42%, transparent);
+
+  width: 100%;
+  min-width: 0;
+  min-height: 100dvh;
+  padding: 12px;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  font-family: var(--font-ui);
+  color: var(--md-sys-color-on-surface, var(--app-text));
+  background:
+    radial-gradient(
+      125% 52% at 50% 0%,
+      color-mix(in srgb, var(--md-sys-color-primary-container, var(--app-selected)) 24%, var(--picker-canvas)),
+      var(--picker-canvas) 68%
+    );
+}
+
+:root[data-theme="dark"] .picker-viewport {
+  --picker-canvas: var(--md-sys-color-surface, var(--app-bg));
+  --picker-sheet: color-mix(
+    in srgb,
+    var(--md-sys-color-surface-container-low, var(--app-surface)) 52%,
+    var(--md-sys-color-surface-container, var(--app-surface))
+  );
+  --picker-card: color-mix(
+    in srgb,
+    var(--md-sys-color-surface-container-high, var(--app-surface-high)) 34%,
+    var(--md-sys-color-surface-container, var(--app-surface))
+  );
+  --picker-control: var(--md-sys-color-surface-container-high, var(--app-surface-high));
+  --picker-subtle: var(--md-sys-color-surface-container, var(--app-surface));
+  --picker-hairline: color-mix(in srgb, var(--md-sys-color-outline-variant, var(--app-outline)) 52%, transparent);
+}
+
+.picker-shell {
+  width: 100%;
+  min-width: 0;
+  height: auto;
+  max-height: calc(100dvh - 24px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 26px;
+  background: var(--picker-sheet);
+  border: 1px solid var(--picker-hairline);
+  box-shadow:
+    0 10px 28px rgb(0 0 0 / 7%),
+    0 2px 6px rgb(0 0 0 / 4%);
+}
+
+:root[data-theme="dark"] .picker-shell {
+  box-shadow:
+    0 16px 40px rgb(0 0 0 / 42%),
+    0 2px 10px rgb(0 0 0 / 26%);
+}
+
+.picker-shell > * {
+  min-width: 0;
+}
+
+@media (min-width: 600px) {
+  .picker-viewport {
+    padding: clamp(20px, 5dvh, 44px) 20px 24px;
+  }
+
+  .picker-shell {
+    width: min(100%, 496px);
+    max-height: min(calc(100dvh - 64px), 680px);
+    border-radius: 28px;
+    box-shadow:
+      0 16px 42px rgb(0 0 0 / 10%),
+      0 2px 8px rgb(0 0 0 / 5%);
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Unified Top Context (Header + Tonal Destination Card + Pill Search)
+   No hard divider lines chopping the sheet into separate boxed frames.
+   --------------------------------------------------------------------------- */
+.picker-top {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 14px 6px;
+}
+
+.picker-shell--terminal .picker-top {
+  padding-bottom: 8px;
+}
+
+.picker-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-height: 36px;
+  padding-inline: 4px 0;
+}
+
+.picker-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  flex: 1 1 8rem;
+}
+
+.picker-logo {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  object-fit: contain;
+}
+
+.picker-title {
+  margin: 0;
+  font: 650 1.0625rem/1.25 var(--font-ui);
+  letter-spacing: -0.02em;
+  color: var(--md-sys-color-on-surface, var(--app-text));
+  overflow-wrap: break-word;
+}
+
+.picker-header-trailing {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+}
+
+.picker-expiry-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--md-sys-color-tertiary-container, var(--app-selected));
+  color: var(--md-sys-color-on-tertiary-container, var(--app-text));
+  font-size: 0.72rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+}
+
+.picker-expiry-pill m3e-icon {
+  --m3e-icon-size: 14px;
+  width: 14px;
+  height: 14px;
+  font-size: 14px;
+  flex: 0 0 14px;
+}
+
+.picker-close-btn {
+  color: var(--md-sys-color-on-surface-variant, var(--app-muted));
+}
+
+/* ---------------------------------------------------------------------------
+   Destination Identity Surface & Cross-Origin Frame Warning
+   Calm tonal surface for same-origin pages; expressive tertiary warning card
+   with an inset high-contrast host callout when filling an embedded frame.
+   --------------------------------------------------------------------------- */
+.picker-destination {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 20px;
+  background: color-mix(
+    in srgb,
+    var(--md-sys-color-secondary-container, var(--app-selected)) 26%,
+    var(--picker-card)
+  );
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, var(--app-outline)) 30%, transparent);
+}
+
+.picker-destination--frame {
+  background: color-mix(
+    in srgb,
+    var(--md-sys-color-tertiary-container, var(--app-selected)) 42%,
+    var(--picker-card)
+  );
+  border-color: color-mix(in srgb, var(--md-sys-color-tertiary, var(--app-primary)) 36%, transparent);
+}
+
+.picker-destination-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.picker-destination-badge {
+  flex: 0 0 36px;
+}
+
+.picker-destination-badge .website-icon__image {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+}
+
+.picker-destination-badge .website-icon__fallback {
+  --m3e-icon-size: 18px;
+  width: 18px;
+  height: 18px;
+  font-size: 18px;
+}
+
+.picker-destination-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+.picker-destination-tag {
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.3;
+  color: var(--md-sys-color-on-surface-variant, var(--app-muted));
+}
+
+.picker-destination--frame .picker-destination-tag {
+  color: color-mix(
+    in srgb,
+    var(--md-sys-color-on-tertiary-container, var(--app-text)) 74%,
+    var(--md-sys-color-on-surface, var(--app-text))
+  );
+}
+
+.picker-destination-origin {
+  margin: 0;
+  min-width: 0;
+  max-width: 100%;
+  font-family: var(--font-data);
+  font-size: 0.84375rem;
+  line-height: 1.35;
+  overflow-wrap: break-word;
+  word-break: normal;
+  color: var(--md-sys-color-on-surface, var(--app-text));
+}
+
+.picker-origin-scheme {
+  font-weight: 400;
+  color: var(--md-sys-color-on-surface-variant, var(--app-muted));
+  opacity: 0.82;
+}
+
+.picker-origin-authority {
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.picker-destination-frame {
+  margin: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  background: var(--md-sys-color-tertiary-container, var(--app-selected));
+  color: var(--md-sys-color-on-tertiary-container, var(--app-text));
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.35;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+.picker-destination-frame m3e-icon {
+  --m3e-icon-size: 16px;
+  width: 16px;
+  height: 16px;
+  font-size: 16px;
+  flex: 0 0 16px;
+  margin-top: 1px;
+}
+
+.picker-destination-frame-copy {
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+.picker-frame-authority {
+  font-family: var(--font-data);
+  font-weight: 650;
+}
+
+/* ---------------------------------------------------------------------------
+   Expressive Pill Search Bar & Integrated Ledger Caption
+   Matches Monica's filled capsule search pattern without sharp outer boxes.
+   --------------------------------------------------------------------------- */
+.picker-search-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.picker-search-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 4px 6px 4px 14px;
+  border-radius: 999px;
+  background: var(--picker-control);
+  box-shadow: inset 0 0 0 1.5px transparent;
+  transition:
+    background-color var(--picker-ease),
+    box-shadow var(--picker-ease);
+}
+
+.picker-search-field:hover:not(.is-disabled) {
+  background: color-mix(
+    in srgb,
+    var(--md-sys-color-on-surface, var(--app-text)) 5%,
+    var(--picker-control)
+  );
+}
+
+.picker-search-field:focus-within {
+  background: var(--picker-card);
+  box-shadow: inset 0 0 0 2px var(--md-sys-color-primary, var(--app-primary));
+}
+
+.picker-search-field.is-disabled {
+  opacity: 0.6;
+}
+
+.picker-search-icon {
+  --m3e-icon-size: 20px;
+  width: 20px;
+  height: 20px;
+  font-size: 20px;
+  flex: 0 0 20px;
+  color: var(--md-sys-color-on-surface-variant, var(--app-muted));
+  transition: color var(--picker-ease);
+}
+
+.picker-search-field:focus-within .picker-search-icon {
+  color: var(--md-sys-color-primary, var(--app-primary));
+}
+
+#autofill-picker-root .picker-search-input {
+  flex: 1 1 0;
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+  padding: 5px 0;
+  border: 0;
+  outline: 0;
+  box-shadow: none;
+  background: transparent;
+  color: var(--md-sys-color-on-surface, var(--app-text));
+  font: 400 0.9rem/1.35 var(--font-ui);
+}
+
+#autofill-picker-root .picker-search-input:focus-visible {
+  outline: none;
+}
+
+.picker-search-input::placeholder {
+  color: var(--md-sys-color-on-surface-variant, var(--app-muted));
+  opacity: 0.85;
+}
+
+.picker-search-input::-webkit-search-cancel-button,
+.picker-search-input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.picker-search-clear {
+  appearance: none;
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--md-sys-color-on-surface-variant, var(--app-muted));
+  cursor: pointer;
+  transition: background-color var(--picker-ease), color var(--picker-ease);
+}
+
+.picker-search-clear:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--md-sys-color-on-surface, var(--app-text)) 10%, transparent);
+  color: var(--md-sys-color-on-surface, var(--app-text));
+}
+
+.picker-search-clear:focus-visible {
+  outline: 2px solid var(--md-sys-color-primary, var(--app-primary));
+  outline-offset: 1px;
+}
+
+.picker-search-clear m3e-icon {
+  --m3e-icon-size: 18px;
+  width: 18px;
+  height: 18px;
+  font-size: 18px;
+}
+
+.picker-ledger-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding-inline: 6px;
+  font-size: 0.75rem;
+  line-height: 1.3;
+  color: var(--md-sys-color-on-surface-variant, var(--app-muted));
+  font-variant-numeric: tabular-nums;
+}
+
+.picker-ledger-status {
+  font-weight: 500;
+}
+
+.picker-ledger-page {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--picker-control);
+  color: var(--md-sys-color-on-surface-variant, var(--app-muted));
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+/* ---------------------------------------------------------------------------
+   Main Region: Content-Hugging When Few Items, Smooth Internal Scroll When Many
+   --------------------------------------------------------------------------- */
+.picker-main {
+  padding: 0;
+  margin: 0;
+  width: 100%;
+  max-width: none;
+  flex: 0 1 auto;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.picker-ledger {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  display: flex;
+  flex-direction: column;
+  padding: 2px 14px 6px;
+}
+
+.picker-ledger:focus {
+  outline: none;
+}
+
+/* ---------------------------------------------------------------------------
+   Material 3 Expressive Connected Account List
+   Compact 54px rows with 20px outer / 6px inner radii, morphing smoothly on
+   hover (14px) and selection (16px + secondary-container fill). Single results
+   render as a complete standalone 20px rounded card.
+   --------------------------------------------------------------------------- */
+.picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.picker-row {
+  appearance: none;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  min-width: 0;
+  min-height: 54px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--picker-card);
+  color: var(--md-sys-color-on-surface, var(--app-text));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--md-sys-color-outline-variant, var(--app-outline)) 26%, transparent);
+  text-align: start;
+  cursor: pointer;
+  transition:
+    border-radius var(--picker-spring),
+    background-color var(--picker-ease),
+    box-shadow var(--picker-ease),
+    color var(--picker-ease);
+}
+
+.picker-row:first-child {
+  border-start-start-radius: 20px;
+  border-start-end-radius: 20px;
+}
+
+.picker-row:last-child {
+  border-end-start-radius: 20px;
+  border-end-end-radius: 20px;
+}
+
+.picker-row:only-child {
+  border-radius: 20px;
+}
+
+.picker-row:hover:not(:disabled) {
+  background: var(--picker-control);
+  border-radius: 14px;
+}
+
+.picker-row.is-selected {
+  background: var(--md-sys-color-secondary-container, var(--app-selected));
+  color: var(--md-sys-color-on-secondary-container, var(--app-text));
+  border-radius: 16px;
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--md-sys-color-primary, var(--app-primary)) 40%, transparent);
+}
+
+.picker-row:focus-visible {
+  outline: 2px solid var(--md-sys-color-primary, var(--app-primary));
+  outline-offset: 2px;
+  z-index: 1;
+}
+
+.picker-row:disabled {
+  opacity: 0.54;
+  cursor: default;
+}
+
+.picker-row.is-filling {
+  opacity: 1;
+}
+
+.picker-row-avatar {
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 999px;
+  background: color-mix(
+    in srgb,
+    var(--md-sys-color-primary-container, var(--app-selected)) 84%,
+    var(--picker-card)
+  );
+  color: var(--md-sys-color-on-primary-container, var(--app-primary));
+  transition: background-color var(--picker-ease), color var(--picker-ease);
+}
+
+.picker-row-avatar.is-selected {
+  background: var(--md-sys-color-primary-container, var(--app-surface));
+  color: var(--md-sys-color-on-primary-container, var(--app-primary));
+}
+
+.picker-row-avatar .website-icon {
+  width: 100%;
+  height: 100%;
+}
+
+.picker-row-avatar .website-icon__image {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+}
+
+.picker-row-avatar .website-icon__fallback {
+  --m3e-icon-size: 19px;
+  width: 19px;
+  height: 19px;
+  font-size: 19px;
+}
+
+.picker-row-avatar .website-icon__favorite {
+  inset-inline-end: -2px;
+  bottom: -2px;
+  width: 15px;
+  height: 15px;
+  box-shadow: 0 0 0 2px var(--picker-card);
+}
+
+.picker-row.is-selected .picker-row-avatar .website-icon__favorite {
+  box-shadow: 0 0 0 2px var(--md-sys-color-secondary-container, var(--app-selected));
+}
+
+.picker-row-avatar .website-icon__favorite m3e-icon {
+  --m3e-icon-size: 10px;
+  inline-size: 10px;
+  block-size: 10px;
+  font-size: 10px;
+}
+
+.picker-row-copy {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.picker-row-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.picker-row-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.picker-row-totp {
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--md-sys-color-tertiary-container, var(--app-selected));
+  color: var(--md-sys-color-on-tertiary-container, var(--app-text));
+}
+
+.picker-row-totp m3e-icon {
+  --m3e-icon-size: 12px;
+  width: 12px;
+  height: 12px;
+  font-size: 12px;
+}
+
+.picker-row-identity {
+  flex: 0 0 auto;
+  max-width: 100%;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--picker-control);
+  color: var(--md-sys-color-on-surface-variant, var(--app-muted));
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.picker-row.is-selected .picker-row-identity {
+  background: color-mix(in srgb, var(--md-sys-color-primary, var(--app-primary)) 16%, transparent);
+  color: var(--md-sys-color-on-secondary-container, var(--app-text));
+}
+
+.picker-row-meta {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: nowrap;
+  gap: 5px;
+  min-width: 0;
+  font-size: 0.78125rem;
+  line-height: 1.3;
+  color: var(--md-sys-color-on-surface-variant, var(--app-muted));
+}
+
+.picker-row.is-selected .picker-row-meta {
+  color: color-mix(in srgb, var(--md-sys-color-on-secondary-container, var(--app-text)) 84%, transparent);
+}
+
+.picker-row-username {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.picker-row-sep {
+  flex: 0 0 auto;
+  opacity: 0.45;
+}
+
+.picker-row-host {
+  flex: 0 2 auto;
+  min-width: 0;
+  max-width: 100%;
+  font-family: var(--font-data);
+  font-size: 0.71875rem;
+  opacity: 0.8;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.picker-row-indicator {
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  display: inline-grid;
+  place-items: center;
+}
+
+.picker-row-radio {
+  --m3e-icon-size: 19px;
+  width: 19px;
+  height: 19px;
+  font-size: 19px;
+  color: var(--md-sys-color-on-surface-variant, var(--app-muted));
+  opacity: 0.34;
+  transition: opacity var(--picker-ease), color var(--picker-ease);
+}
+
+.picker-row:hover:not(:disabled) .picker-row-radio,
+.picker-row:focus-visible:not(:disabled) .picker-row-radio {
+  opacity: 0.72;
+  color: var(--md-sys-color-primary, var(--app-primary));
+}
+
+#autofill-picker-root .picker-row-check--selected {
+  --m3e-icon-size: 20px;
+  width: 20px;
+  height: 20px;
+  font-size: 20px;
+  color: var(--md-sys-color-primary, var(--app-primary));
+  font-variation-settings: "FILL" 1, "wght" 500, "GRAD" 0, "opsz" 24;
+  animation: picker-check-pop var(--picker-spring);
+}
+
+/* ---------------------------------------------------------------------------
+   Connected Skeleton Placeholders (Matches List Geometry While Searching)
+   --------------------------------------------------------------------------- */
+.picker-skeleton-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.picker-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 54px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--picker-card);
+}
+
+.picker-skeleton-row:first-child {
+  border-start-start-radius: 20px;
+  border-start-end-radius: 20px;
+}
+
+.picker-skeleton-row:last-child {
+  border-end-start-radius: 20px;
+  border-end-end-radius: 20px;
+}
+
+.picker-skeleton-avatar {
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  background: var(--picker-control);
+  animation: picker-pulse 1.3s ease-in-out infinite;
+}
+
+.picker-skeleton-lines {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.picker-skeleton-bar {
+  display: block;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--picker-control);
+  animation: picker-pulse 1.3s ease-in-out infinite;
+}
+
+.picker-skeleton-bar--title {
+  width: 44%;
+}
+
+.picker-skeleton-bar--meta {
+  width: 66%;
+  height: 8px;
+  opacity: 0.72;
+}
+
+.picker-skeleton-row:nth-child(2) .picker-skeleton-bar--title { width: 56%; }
+.picker-skeleton-row:nth-child(2) .picker-skeleton-bar--meta { width: 58%; }
+.picker-skeleton-row:nth-child(3) .picker-skeleton-bar--title { width: 39%; }
+.picker-skeleton-row:nth-child(3) .picker-skeleton-bar--meta { width: 70%; }
+
+/* ---------------------------------------------------------------------------
+   Compact Pill Pagination
+   --------------------------------------------------------------------------- */
+.picker-pagination {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding: 10px 2px 4px;
+}
+
+.picker-page-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--picker-hairline);
+  border-radius: 999px;
+  background: var(--picker-card);
+  color: var(--md-sys-color-on-surface, var(--app-text));
+  font: 500 0.78rem/1.25 var(--font-ui);
+  cursor: pointer;
+  transition: background-color var(--picker-ease), border-color var(--picker-ease);
+}
+
+.picker-page-btn:hover:not(:disabled) {
+  background: var(--picker-control);
+  border-color: var(--md-sys-color-outline, var(--app-outline-strong));
+}
+
+.picker-page-btn:focus-visible {
+  outline: 2px solid var(--md-sys-color-primary, var(--app-primary));
+  outline-offset: 2px;
+}
+
+.picker-page-btn:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.picker-page-btn m3e-icon {
+  --m3e-icon-size: 16px;
+  width: 16px;
+  height: 16px;
+  font-size: 16px;
+}
+
+.picker-page-status {
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--md-sys-color-on-surface-variant, var(--app-muted));
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+/* ---------------------------------------------------------------------------
+   Loading, Empty, Partial-Success & Terminal Error Stages
+   Compact, intentional tonal surfaces with zero vertical dead space.
+   --------------------------------------------------------------------------- */
+.picker-stage {
+  flex: 0 0 auto;
+  min-height: 210px;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 10px;
+  margin: 4px 14px 14px;
+  padding: 28px 20px;
+  border-radius: 22px;
+  background: var(--picker-card);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, var(--app-outline)) 26%, transparent);
+  text-align: center;
+  animation: picker-settle var(--picker-spring);
+}
+
+.picker-empty-state {
+  flex: 0 0 auto;
+  min-height: 176px;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 9px;
+  padding: 22px 18px;
+  border-radius: 20px;
+  background: var(--picker-card);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, var(--app-outline)) 26%, transparent);
+  text-align: center;
+  animation: picker-settle var(--picker-spring);
+}
+
+.picker-stage-heading {
+  margin: 0;
+  font: 600 0.95rem/1.35 var(--font-ui);
+  letter-spacing: -0.015em;
+  color: var(--md-sys-color-on-surface, var(--app-text));
+  overflow-wrap: break-word;
+}
+
+.picker-stage-copy {
+  margin: 0;
+  max-width: 34ch;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--md-sys-color-on-surface-variant, var(--app-muted));
+  overflow-wrap: break-word;
+}
+
+.picker-stage-guidance {
+  margin: 0;
+  max-width: 34ch;
+  padding: 7px 12px;
+  border-radius: 12px;
+  background: var(--picker-subtle);
+  color: var(--md-sys-color-on-surface, var(--app-text));
+  font-size: 0.8rem;
+  font-weight: 500;
+  line-height: 1.45;
+  overflow-wrap: break-word;
+}
+
+.picker-partial-summary {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 8px;
+  max-width: 100%;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--md-sys-color-secondary-container, var(--app-selected));
+  color: var(--md-sys-color-on-secondary-container, var(--app-text));
+  font-size: 0.8rem;
+  font-weight: 600;
+  overflow-wrap: break-word;
+}
+
+.picker-partial-fields {
+  font-weight: 500;
+  opacity: 0.86;
+}
+
+.picker-stage-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 4px;
+}
+
+.picker-stage-actions > m3e-button {
+  min-width: 112px;
+}
+
+/* ---------------------------------------------------------------------------
+   Integrated Consent & Action Dock
+   Sits immediately below the account cards on the unified sheet surface,
+   giving the optional association toggle its own tactile tonal capsule.
+   --------------------------------------------------------------------------- */
+.picker-footer {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 8px 14px 14px;
+  background: var(--picker-sheet);
+}
+
+.picker-shell--scrollable .picker-footer {
+  border-top: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, var(--app-outline)) 28%, transparent);
+}
+
+.picker-associate-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  padding: 9px 12px 9px 10px;
+  border-radius: 16px;
+  background: var(--picker-subtle);
+  border: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, var(--app-outline)) 26%, transparent);
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color var(--picker-ease),
+    border-color var(--picker-ease);
+}
+
+.picker-associate-toggle:hover:not(.is-disabled) {
+  background: var(--picker-control);
+}
+
+.picker-associate-toggle.is-checked {
+  background: color-mix(
+    in srgb,
+    var(--md-sys-color-secondary-container, var(--app-selected)) 58%,
+    var(--picker-sheet)
+  );
+  border-color: color-mix(in srgb, var(--md-sys-color-primary, var(--app-primary)) 32%, transparent);
+}
+
+.picker-associate-toggle.is-disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.picker-associate-toggle m3e-checkbox {
+  margin-top: -5px;
+  margin-inline-start: -4px;
+}
+
+.picker-associate-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.picker-associate-label {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--md-sys-color-on-surface, var(--app-text));
+  overflow-wrap: break-word;
+}
+
+.picker-associate-hint {
+  font-size: 0.72rem;
+  line-height: 1.35;
+  color: var(--md-sys-color-on-surface-variant, var(--app-muted));
+  overflow-wrap: break-word;
+}
+
+.picker-footer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  min-width: 0;
+}
+
+.picker-selection-summary {
+  margin: 0;
+  margin-inline-end: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 7rem;
+  padding-inline-start: 4px;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--md-sys-color-on-surface-variant, var(--app-muted));
+  overflow-wrap: break-word;
+}
+
+.picker-selection-dot {
+  flex: 0 0 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--md-sys-color-primary, var(--app-primary));
+}
+
+.picker-selection-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.picker-footer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.picker-cancel-btn {
+  flex: 0 0 auto;
+}
+
+.picker-fill-btn {
+  flex: 0 0 auto;
+  min-width: 108px;
+}
+
+/* ---------------------------------------------------------------------------
+   Keyframes, Reduced Motion & Forced Colors
+   --------------------------------------------------------------------------- */
+@keyframes picker-settle {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes picker-check-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.72);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes picker-pulse {
+  0%, 100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 0.95;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .picker-stage,
+  .picker-empty-state,
+  .picker-row-check--selected,
+  .picker-skeleton-avatar,
+  .picker-skeleton-bar {
+    animation: none !important;
+  }
+
+  .picker-row,
+  .picker-row-avatar,
+  .picker-row-radio,
+  .picker-search-field,
+  .picker-search-icon,
+  .picker-search-clear,
+  .picker-page-btn,
+  .picker-associate-toggle {
+    transition: none !important;
+    transform: none !important;
+  }
+}
+
+@media (forced-colors: active) {
+  .picker-shell,
+  .picker-destination,
+  .picker-destination-frame,
+  .picker-search-field,
+  .picker-row,
+  .picker-associate-toggle,
+  .picker-page-btn,
+  .picker-stage,
+  .picker-empty-state {
+    border: 1px solid CanvasText;
+  }
+
+  .picker-search-field:focus-within {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+    box-shadow: none;
+  }
+
+  .picker-row.is-selected {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Short Viewports (<=500px) & Narrow Windows (<=380px, including 320px @ 200%)
+   Switch smoothly to full-bleed natural document flow so enlarged text never
+   gets trapped in a cramped inner scroll box or truncated horizontally.
+   --------------------------------------------------------------------------- */
+@media (max-height: 500px), (max-width: 380px) {
+  .picker-viewport {
+    align-items: flex-start;
+    padding: 0;
+    background: var(--picker-sheet);
+  }
+
+  .picker-shell {
+    width: 100%;
+    height: auto;
+    max-height: none;
+    min-height: 100dvh;
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .picker-main {
+    flex: 0 0 auto;
+    min-height: 0;
+  }
+
+  .picker-ledger {
+    flex: 0 0 auto;
+    overflow-y: visible;
+  }
+}
+
+@media (max-width: 380px) {
+  #autofill-picker-root m3e-button {
+    --m3e-button-leading-space: 12px;
+    --m3e-button-trailing-space: 12px;
+  }
+
+  .picker-top {
+    padding: 10px 10px 6px;
+    gap: 8px;
+  }
+
+  .picker-destination {
+    padding: 9px 10px;
+    border-radius: 16px;
+  }
+
+  .picker-destination-row {
+    align-items: flex-start;
+  }
+
+  .picker-ledger {
+    padding: 2px 10px 6px;
+  }
+
+  .picker-row {
+    align-items: flex-start;
+    gap: 9px;
+    padding: 9px 10px;
+  }
+
+  .picker-row-avatar {
+    flex: 0 0 32px;
+    width: 32px;
+    height: 32px;
+    margin-top: 2px;
+  }
+
+  .picker-row-head {
+    flex-wrap: wrap;
+    gap: 3px 6px;
+  }
+
+  .picker-row-title {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: break-word;
+  }
+
+  .picker-row-identity {
+    white-space: normal;
+    overflow-wrap: break-word;
+  }
+
+  .picker-row-meta {
+    flex-wrap: wrap;
+    gap: 2px 6px;
+  }
+
+  .picker-row-username,
+  .picker-row-host {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: break-word;
+    word-break: normal;
+  }
+
+  .picker-row-sep {
+    display: none;
+  }
+
+  .picker-row-indicator {
+    margin-top: 2px;
+  }
+
+  .picker-stage {
+    margin: 4px 10px 12px;
+    padding: 22px 14px;
+  }
+
+  .picker-footer {
+    padding: 8px 10px 12px;
+    gap: 8px;
+  }
+
+  .picker-associate-toggle {
+    padding: 8px 10px 8px 8px;
+    border-radius: 14px;
+  }
+
+  .picker-selection-summary {
+    display: none;
+  }
+
+  .picker-footer-bar,
+  .picker-footer-actions {
+    width: 100%;
+    justify-content: stretch;
+  }
+
+  .picker-cancel-btn,
+  .picker-fill-btn {
+    flex: 1 1 5rem;
+    min-width: 0;
+  }
+}

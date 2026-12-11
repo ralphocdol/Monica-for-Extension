@@ -29,7 +29,7 @@ test('wallet nested editor preserves secrets, ordering, cancel and keyboard boun
       const style = getComputedStyle(node.shadowRoot!.querySelector('.base')!, '::before');
       return { top: style.borderTopLeftRadius, bottom: style.borderBottomLeftRadius, border: style.borderBottomColor };
     });
-    expect(shape).toMatchObject({ top: '24px', bottom: '24px', border: 'rgba(0, 0, 0, 0)' });
+    expect(shape).toMatchObject({ top: '18px', bottom: '18px', border: 'rgba(0, 0, 0, 0)' });
     await source.getByRole('combobox').click();
     await page.screenshot({ path: info.outputPath('database-open-dark.png') });
     await page.keyboard.press('Escape');
@@ -97,6 +97,7 @@ test('wallet nested editor preserves secrets, ordering, cancel and keyboard boun
     await page.getByRole('button', { name: /钱包与身份/ }).click();
     await page.getByRole('button', { name: '查看Synthetic ordered card详情', exact: true }).click();
     await page.getByRole('button', { name: '编辑', exact: true }).click();
+    await expect(page.locator('#vault-item-form')).toBeVisible();
     expect(await page.locator('[data-wallet-section]').evaluateAll(nodes => nodes.map(node => node.getAttribute('data-wallet-section')))).toEqual(['custom', 'billing', 'extended', 'notes']);
     await page.getByRole('button', { name: '下移自定义字段', exact: true }).click();
     await page.getByRole('button', { name: '取消', exact: true }).click();

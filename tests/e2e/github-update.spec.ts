@@ -52,9 +52,14 @@ test('GitHub updates in settings: manual check, release notice, safe link, failu
     await expect(entry).toContainText(`当前版本 ${currentVersion}`); await entry.click();
     const panel = page.locator('[data-extension-updates]');
     await expect(panel).toContainText(`当前版本 ${currentVersion}`);
-    await expect(panel).toContainText(`扩展 ID：${id}`);
-    await expect(panel).toContainText(`构建标识：${JSON.parse(readFileSync('src/runtime/build-id.json', 'utf8')).buildId}`);
-    await expect(panel.getByRole('status').locator('p')).toHaveText('点击检查 GitHub 正式发布');
+    const details = panel.locator('.update-version-details');
+    await expect(details).not.toBeVisible();
+    await panel.locator('.update-version-disclosure [slot="header"]').click();
+    await expect(details.getByText(`扩展 ID：${id}`)).toBeVisible();
+    await expect(details.getByText(`构建标识：${JSON.parse(readFileSync('src/runtime/build-id.json', 'utf8')).buildId}`)).toBeVisible();
+    await panel.locator('.update-version-disclosure [slot="header"]').click();
+    await expect(details).not.toBeVisible();
+    await expect(panel.locator('.update-status')).toHaveCount(0);
     expect(calls).toBe(0);
     const check = panel.getByRole('button', { name: '检查更新', exact: true });
     await check.click();
@@ -105,12 +110,15 @@ test('GitHub updates in settings: manual check, release notice, safe link, failu
     expect(await panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
     const guide = panel.locator('.update-guide');
+    await expect(guide).not.toBeVisible();
+    await panel.locator('.update-unpacked .update-disclosure [slot="header"]').click();
+    await expect(guide).toBeVisible();
     for (const locale of ['en', 'de', 'es', 'ja', 'ko', 'ru', 'vi', 'zh-CN']) {
       await page.evaluate(locale => chrome.storage.local.set({ 'monica.locale': locale }), locale);
       await expect(page.locator('html')).toHaveAttribute('lang', locale);
       const reloadText = '已覆盖，重新加载扩展';
       const messages = locale === 'zh-CN' ? { [reloadText]: reloadText } : JSON.parse(readFileSync(locale === 'en' ? 'src/i18n/ui-en.json' : `public/locales/ui-${locale}.json`, 'utf8'));
-      const reloadButton = guide.getByRole('button', { name: messages[reloadText], exact: true });
+      const reloadButton = panel.getByRole('button', { name: messages[reloadText], exact: true });
       await expect(reloadButton).toBeVisible();
       await reloadButton.click({ trial: true });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
@@ -123,7 +131,7 @@ test('GitHub updates in settings: manual check, release notice, safe link, failu
         await page.screenshot({ path: info.outputPath(`updates-320-${locale}-actions.png`) });
       }
     }
-    await panel.locator('h2').scrollIntoViewIfNeeded();
+    await panel.locator('.update-version').scrollIntoViewIfNeeded();
     await page.screenshot({ path: info.outputPath('updates-320-zh-CN-top.png') });
     await page.evaluate(() => document.documentElement.style.fontSize = '');
     await page.setViewportSize({ width: 1200, height: 950 });
@@ -145,7 +153,7 @@ test('GitHub updates in settings: manual check, release notice, safe link, failu
     await expect(entry).toBeFocused();
     finish?.();
     await entry.click();
-    await expect(panel.getByRole('status').locator('p')).toHaveText('点击检查 GitHub 正式发布');
+    await expect(panel.locator('.update-status')).toHaveCount(0);
     await expect(panel).not.toContainText('9.9.9');
     mode = 'new'; await check.click(); await expect(panel.getByRole('status').locator('p')).toHaveText(`发现新版本 ${nextVersion}`);
     expect(errors).toEqual([]);

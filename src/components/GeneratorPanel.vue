@@ -11,6 +11,8 @@ import { generateSshKeyPair, type SshKeyPairData } from "../core/ssh-key-generat
 import type { ProviderAccount } from "../core/model";
 import { vaultClient } from "../runtime/client";
 import type { AndroidGeneratorHistoryEntry } from "../runtime/messages";
+import M3eIconBadge from "./M3eIconBadge.vue";
+import { generatorStrengthTone } from "../lib/m3e-icon-tones";
 
 const props = defineProps<{ providers: ProviderAccount[] }>();
 
@@ -39,10 +41,33 @@ const sshResult = ref<SshKeyPairData | null>(null);
 const revealedPrivateKey = ref(false);
 const generating = ref(false);
 const entropy = computed(() => mode.value === "password" ? passwordStrengthBits(result.value) : 0);
+const resultBadge = computed(() => {
+  if (mode.value === "password") {
+    const tone = generatorStrengthTone(entropy.value);
+    return { tone, icon: "verified_user" };
+  }
+  if (mode.value === "word") return { tone: "primary" as const, icon: "abc" };
+  if (mode.value === "pin") return { tone: "tertiary" as const, icon: "pin" };
+  if (mode.value === "ssh") return { tone: "primary" as const, icon: "key" };
+  return { tone: "secondary" as const, icon: "text_fields" };
+});
 const symbolSource = computed({
   get: () => password.useSymbolExclusionMode ? "exclusion" : "custom",
   set: (value: string) => { password.useSymbolExclusionMode = value !== "custom"; }
 });
+const hasCustomPasswordRules = computed(() =>
+  password.uppercaseMin !== DEFAULT_GENERATOR_PREFERENCES.uppercaseMin ||
+  password.lowercaseMin !== DEFAULT_GENERATOR_PREFERENCES.lowercaseMin ||
+  password.numbersMin !== DEFAULT_GENERATOR_PREFERENCES.numbersMin ||
+  password.symbolsMin !== DEFAULT_GENERATOR_PREFERENCES.symbolsMin ||
+  !password.useSymbolExclusionMode ||
+  password.excludedSymbols.length > 0 ||
+  password.excludeAmbiguous ||
+  password.excludeSimilar !== DEFAULT_GENERATOR_PREFERENCES.excludeSimilar
+);
+const hasWordSegmentRules = computed(() =>
+  Boolean(words.separator) || words.segmentLength > 0 || words.separatorCountsTowardsLength !== DEFAULT_GENERATOR_PREFERENCES.separatorCountsTowardsLength
+);
 
 function toPreferences() {
   return normalizeGeneratorPreferences({
@@ -230,51 +255,98 @@ onMounted(async () => {
 
 <template>
   <section class="generator-panel" aria-labelledby="generator-result-title">
-    <m3e-card variant="filled" class="generator-result"><div slot="content" class="generator-result-content">
-      <div><span id="generator-result-title">{{ tr('生成结果') }}</span><output aria-live="polite">{{ result }}</output><small v-if="mode === 'password'">{{ tr('约 {0} bit', { 0: entropy }) }}</small></div>
-      <div class="generator-result-actions"><m3e-icon-button :aria-label="tr('重新生成')" :title="tr('重新生成')" @click="generate"><m3e-icon name="refresh"></m3e-icon></m3e-icon-button><m3e-icon-button :aria-label="tr('复制结果')" :title="tr('复制结果')" @click="copyResult"><m3e-icon name="content_copy"></m3e-icon></m3e-icon-button></div>
-    </div></m3e-card>
+    <m3e-card variant="filled" class="generator-result" :class="{ 'generator-result--ssh': mode === 'ssh' }">
+      <div v-if="mode !== 'ssh'" slot="content" class="generator-result-content">
+        <div class="generator-result-lead">
+          <m3e-loading-indicator v-if="generating" class="generator-loading" variant="contained" aria-hidden="true"></m3e-loading-indicator>
+          <M3eIconBadge v-else class="generator-strength-badge" :tone="resultBadge.tone" :animate-on-hover="false" size="48px" icon-size="22px" aria-hidden="true"><m3e-icon :name="resultBadge.icon" /></M3eIconBadge>
+          <div class="generator-result-copy"><span id="generator-result-title">{{ tr('生成结果') }}</span><output aria-live="polite">{{ result }}</output><small v-if="mode === 'password'" class="generator-entropy-pill">{{ tr('约 {0} bit', { 0: entropy }) }}</small></div>
+        </div>
+        <div class="generator-result-actions"><m3e-icon-button :aria-label="tr('重新生成')" :title="tr('重新生成')" @click="generate"><m3e-icon name="refresh"></m3e-icon></m3e-icon-button><m3e-icon-button :aria-label="tr('复制结果')" :title="tr('复制结果')" @click="copyResult"><m3e-icon name="content_copy"></m3e-icon></m3e-icon-button></div>
+      </div>
+
+      <div v-else slot="content" class="generator-ssh-card">
+        <div class="generator-ssh-head">
+          <m3e-loading-indicator v-if="generating" class="generator-loading" variant="contained" aria-hidden="true"></m3e-loading-indicator>
+          <M3eIconBadge v-else class="generator-strength-badge" :tone="resultBadge.tone" :animate-on-hover="false" size="48px" icon-size="22px" aria-hidden="true"><m3e-icon :name="resultBadge.icon" /></M3eIconBadge>
+          <div class="generator-ssh-heading">
+            <span id="generator-result-title" class="generator-ssh-title">{{ tr('SSH 密钥') }}</span>
+            <small v-if="sshResult" class="generator-ssh-algo-pill">{{ tr('{0} · {1} 位', { 0: sshResult.algorithm, 1: sshResult.keySize }) }}</small>
+          </div>
+        </div>
+
+        <div v-if="sshResult" class="generator-ssh-result">
+          <dl class="generator-ssh-facts">
+            <div><dt>{{ tr('算法') }}</dt><dd>{{ tr('{0} · {1} 位', { 0: sshResult.algorithm, 1: sshResult.keySize }) }}</dd></div>
+            <div><dt>{{ tr('指纹') }}</dt><dd><code>{{ sshResult.fingerprintSha256 }}</code></dd></div>
+          </dl>
+          <m3e-form-field v-field-label variant="filled" hide-required-marker hide-subscript="always" class="field field-wide"><label slot="label">{{ tr('公钥（OpenSSH）') }}</label><textarea class="generator-ssh-text" readonly rows="3" :value="sshResult.publicKeyOpenSsh" :aria-label="tr('公钥内容')"></textarea></m3e-form-field>
+          <div class="generator-ssh-actions">
+            <m3e-button variant="tonal" type="button" @click="copyText(sshResult.publicKeyOpenSsh)"><m3e-icon slot="icon" name="content_copy" aria-hidden="true"></m3e-icon>{{ tr('复制公钥') }}</m3e-button>
+            <m3e-button variant="tonal" type="button" @click="revealedPrivateKey = !revealedPrivateKey"><m3e-icon slot="icon" :name="revealedPrivateKey ? 'visibility_off' : 'visibility'" aria-hidden="true"></m3e-icon>{{ revealedPrivateKey ? tr('隐藏私钥') : tr('显示私钥') }}</m3e-button>
+            <m3e-button v-if="revealedPrivateKey" variant="text" type="button" @click="copyText(sshResult.privateKeyOpenSsh)"><m3e-icon slot="icon" name="content_copy" aria-hidden="true"></m3e-icon>{{ tr('复制私钥') }}</m3e-button>
+          </div>
+          <m3e-form-field v-field-label variant="filled" hide-required-marker hide-subscript="always" v-if="revealedPrivateKey" class="field field-wide"><label slot="label">{{ tr('私钥（OpenSSH，请妥善保管）') }}</label><textarea class="generator-ssh-text" readonly rows="8" :value="sshResult.privateKeyOpenSsh" :aria-label="tr('私钥内容')"></textarea></m3e-form-field>
+          <p class="generator-ssh-note"><m3e-icon name="shield_lock" aria-hidden="true"></m3e-icon><span>{{ tr('私钥仅保存在本页面内存中，不会写入密码库或同步数据。') }}</span></p>
+        </div>
+      </div>
+    </m3e-card>
 
     <m3e-tabs variant="primary" stretch class="generator-tabs" :aria-label="tr('生成类型')">
       <m3e-tab v-for="entry in ([['password','密码','password'],['word','单词','abc'],['pin','PIN','pin'],['passphrase','短语','text_fields'],['ssh','SSH 密钥','key']] as const)" :key="entry[0]" :selected.prop="mode === entry[0]" @input="changeMode(entry[0])"><m3e-icon slot="icon" :name="entry[2]"></m3e-icon><span>{{ tr(entry[1]) }}</span></m3e-tab>
     </m3e-tabs>
 
-    <div v-if="mode === 'ssh' && sshResult" class="generator-ssh-result field-wide">
-      <dl class="generator-ssh-facts">
-        <div><dt>{{ tr('算法') }}</dt><dd>{{ tr('{0} · {1} 位', { 0: sshResult.algorithm, 1: sshResult.keySize }) }}</dd></div>
-        <div><dt>{{ tr('指纹') }}</dt><dd><code>{{ sshResult.fingerprintSha256 }}</code></dd></div>
-      </dl>
-      <m3e-form-field v-field-label variant="filled" hide-required-marker class="field field-wide"><label slot="label">{{ tr('公钥（OpenSSH）') }}</label><textarea class="generator-ssh-text" readonly rows="3" :value="sshResult.publicKeyOpenSsh" :aria-label="tr('公钥内容')"></textarea></m3e-form-field>
-      <div class="generator-result-actions">
-        <m3e-icon-button :aria-label="tr('复制公钥')" :title="tr('复制公钥')" @click="copyText(sshResult.publicKeyOpenSsh)"><m3e-icon name="content_copy"></m3e-icon></m3e-icon-button>
-        <m3e-icon-button :aria-label="revealedPrivateKey ? tr('隐藏私钥') : tr('显示私钥')" :title="revealedPrivateKey ? tr('隐藏私钥') : tr('显示私钥')" @click="revealedPrivateKey = !revealedPrivateKey"><m3e-icon :name="revealedPrivateKey ? 'visibility_off' : 'visibility'"></m3e-icon></m3e-icon-button>
-        <m3e-icon-button v-if="revealedPrivateKey" :aria-label="tr('复制私钥')" :title="tr('复制私钥')" @click="copyText(sshResult.privateKeyOpenSsh)"><m3e-icon name="content_copy"></m3e-icon></m3e-icon-button>
-      </div>
-      <m3e-form-field v-field-label variant="filled" hide-required-marker v-if="revealedPrivateKey" class="field field-wide"><label slot="label">{{ tr('私钥（OpenSSH，请妥善保管）') }}</label><textarea class="generator-ssh-text" readonly rows="8" :value="sshResult.privateKeyOpenSsh" :aria-label="tr('私钥内容')"></textarea></m3e-form-field>
-      <p class="generator-history-empty">{{ tr('私钥仅保存在本页面内存中，不会写入密码库或同步数据。') }}</p>
-    </div>
-
     <form class="generator-form" @submit.prevent="generate">
       <template v-if="mode === 'password'">
-        <div class="field field-wide generator-slider-field"><span>{{ tr('长度：{0}', { 0: password.length }) }}</span><m3e-slider labelled :min.prop="4" :max.prop="64" :step.prop="1"><m3e-slider-thumb :value.prop="password.length" :aria-label="tr('长度：{0}', { 0: password.length })" @input="password.length = ($event.target as HTMLElement &amp; { value: number }).value" /></m3e-slider></div>
-        <fieldset class="generator-options field-wide"><legend>{{ tr('字符类型') }}</legend><label v-choice-label><m3e-checkbox :checked.prop="password.uppercase" @input="password.uppercase = ($event.target as HTMLElement &amp; { checked: boolean }).checked"   />{{ tr('大写字母') }}</label><label v-choice-label><m3e-checkbox :checked.prop="password.lowercase" @input="password.lowercase = ($event.target as HTMLElement &amp; { checked: boolean }).checked"   />{{ tr('小写字母') }}</label><label v-choice-label><m3e-checkbox :checked.prop="password.numbers" @input="password.numbers = ($event.target as HTMLElement &amp; { checked: boolean }).checked"   />{{ tr('数字') }}</label><label v-choice-label><m3e-checkbox :checked.prop="password.symbols" @input="password.symbols = ($event.target as HTMLElement &amp; { checked: boolean }).checked"   />{{ tr('符号') }}</label></fieldset>
-        <fieldset class="generator-options field-wide"><legend>{{ tr('最少数量') }}</legend><m3e-form-field v-field-label variant="filled" hide-required-marker><input v-model.number="password.uppercaseMin" class="generator-min-input" type="number" min="0" max="32" :disabled="!password.uppercase" :aria-label="tr('大写最少数量')" /><label slot="label">{{ tr('大写') }}</label></m3e-form-field><m3e-form-field v-field-label variant="filled" hide-required-marker><input v-model.number="password.lowercaseMin" class="generator-min-input" type="number" min="0" max="32" :disabled="!password.lowercase" :aria-label="tr('小写最少数量')" /><label slot="label">{{ tr('小写') }}</label></m3e-form-field><m3e-form-field v-field-label variant="filled" hide-required-marker><input v-model.number="password.numbersMin" class="generator-min-input" type="number" min="0" max="32" :disabled="!password.numbers" :aria-label="tr('数字最少数量')" /><label slot="label">{{ tr('数字') }}</label></m3e-form-field><m3e-form-field v-field-label variant="filled" hide-required-marker><input v-model.number="password.symbolsMin" class="generator-min-input" type="number" min="0" max="32" :disabled="!password.symbols" :aria-label="tr('符号最少数量')" /><label slot="label">{{ tr('符号') }}</label></m3e-form-field></fieldset>
-        <fieldset class="generator-options field-wide"><legend>{{ tr('符号来源') }}</legend><m3e-radio-group class="generator-radio-options" :aria-label="tr('符号来源')"><label v-choice-label><m3e-radio :checked.prop="symbolSource === 'exclusion'" @input="symbolSource = 'exclusion'"   value="exclusion" name="symbol-source" />{{ tr('排除默认符号') }}</label><label v-choice-label><m3e-radio :checked.prop="symbolSource === 'custom'" @input="symbolSource = 'custom'"   value="custom" name="symbol-source" />{{ tr('自定义符号集') }}</label></m3e-radio-group>
-          <div v-if="password.useSymbolExclusionMode" class="generator-symbol-grid field-wide">
-            <label v-choice-label v-for="symbol in [...DEFAULT_SYMBOLS]" :key="symbol" class="generator-symbol-chip">
-              <m3e-checkbox  :checked="!password.excludedSymbols.includes(symbol)" :aria-label="tr('使用符号 {0}', { 0: symbol })" @change="toggleExcludedSymbol(symbol)" />
-              <span>{{ symbol }}</span>
-            </label>
+        <div class="field field-wide generator-slider-field">
+          <div class="generator-slider-head">
+            <span>{{ tr('长度：{0}', { 0: password.length }) }}</span>
           </div>
-          <m3e-form-field v-field-label variant="filled" hide-required-marker v-else class="field field-wide"><label slot="label">{{ tr('自定义符号集') }}</label><input v-model="password.customSymbols" :aria-label="tr('自定义符号集')" maxlength="256" /></m3e-form-field>
+          <m3e-slider labelled :min.prop="4" :max.prop="64" :step.prop="1"><m3e-slider-thumb :value.prop="password.length" :aria-label="tr('长度：{0}', { 0: password.length })" @input="password.length = ($event.target as HTMLElement &amp; { value: number }).value" /></m3e-slider>
+        </div>
+        <fieldset class="generator-options generator-options--primary field-wide">
+          <legend>{{ tr('字符类型') }}</legend>
+          <label v-choice-label><m3e-checkbox :checked.prop="password.uppercase" @input="password.uppercase = ($event.target as HTMLElement &amp; { checked: boolean }).checked" />{{ tr('大写字母') }}</label>
+          <label v-choice-label><m3e-checkbox :checked.prop="password.lowercase" @input="password.lowercase = ($event.target as HTMLElement &amp; { checked: boolean }).checked" />{{ tr('小写字母') }}</label>
+          <label v-choice-label><m3e-checkbox :checked.prop="password.numbers" @input="password.numbers = ($event.target as HTMLElement &amp; { checked: boolean }).checked" />{{ tr('数字') }}</label>
+          <label v-choice-label><m3e-checkbox :checked.prop="password.symbols" @input="password.symbols = ($event.target as HTMLElement &amp; { checked: boolean }).checked" />{{ tr('符号') }}</label>
         </fieldset>
-        <fieldset class="generator-options field-wide"><legend>{{ tr('可读性') }}</legend><label v-choice-label><m3e-checkbox :checked.prop="password.excludeSimilar" @input="password.excludeSimilar = ($event.target as HTMLElement &amp; { checked: boolean }).checked"   />{{ tr('排除 0 O l 1 I') }}</label><label v-choice-label><m3e-checkbox :checked.prop="password.excludeAmbiguous" @input="password.excludeAmbiguous = ($event.target as HTMLElement &amp; { checked: boolean }).checked"   />{{ tr('排除模糊符号') }}</label></fieldset>
+        <m3e-expansion-panel class="generator-advanced field-wide">
+          <span slot="header" class="generator-advanced-header">
+            <m3e-icon name="tune" aria-hidden="true" />
+            <span>{{ tr('高级规则与符号') }}</span>
+            <small v-if="hasCustomPasswordRules" class="generator-advanced-badge">{{ tr('已自定义') }}</small>
+          </span>
+          <div class="generator-advanced-body">
+            <fieldset class="generator-suboptions"><legend>{{ tr('最少数量') }}</legend><div class="generator-min-grid"><m3e-form-field v-field-label variant="filled" hide-required-marker hide-subscript="always"><input v-model.number="password.uppercaseMin" class="generator-min-input" type="number" min="0" max="32" :disabled="!password.uppercase" :aria-label="tr('大写最少数量')" /><label slot="label">{{ tr('大写') }}</label></m3e-form-field><m3e-form-field v-field-label variant="filled" hide-required-marker hide-subscript="always"><input v-model.number="password.lowercaseMin" class="generator-min-input" type="number" min="0" max="32" :disabled="!password.lowercase" :aria-label="tr('小写最少数量')" /><label slot="label">{{ tr('小写') }}</label></m3e-form-field><m3e-form-field v-field-label variant="filled" hide-required-marker hide-subscript="always"><input v-model.number="password.numbersMin" class="generator-min-input" type="number" min="0" max="32" :disabled="!password.numbers" :aria-label="tr('数字最少数量')" /><label slot="label">{{ tr('数字') }}</label></m3e-form-field><m3e-form-field v-field-label variant="filled" hide-required-marker hide-subscript="always"><input v-model.number="password.symbolsMin" class="generator-min-input" type="number" min="0" max="32" :disabled="!password.symbols" :aria-label="tr('符号最少数量')" /><label slot="label">{{ tr('符号') }}</label></m3e-form-field></div></fieldset>
+            <fieldset class="generator-suboptions"><legend>{{ tr('符号来源') }}</legend><m3e-radio-group class="generator-radio-options" :aria-label="tr('符号来源')"><label v-choice-label><m3e-radio :checked.prop="symbolSource === 'exclusion'" @input="symbolSource = 'exclusion'" value="exclusion" name="symbol-source" />{{ tr('排除默认符号') }}</label><label v-choice-label><m3e-radio :checked.prop="symbolSource === 'custom'" @input="symbolSource = 'custom'" value="custom" name="symbol-source" />{{ tr('自定义符号集') }}</label></m3e-radio-group>
+              <div v-if="password.useSymbolExclusionMode" class="generator-symbol-grid">
+                <label v-choice-label v-for="symbol in [...DEFAULT_SYMBOLS]" :key="symbol" class="generator-symbol-chip">
+                  <m3e-checkbox :checked="!password.excludedSymbols.includes(symbol)" :aria-label="tr('使用符号 {0}', { 0: symbol })" @change="toggleExcludedSymbol(symbol)" />
+                  <span>{{ symbol }}</span>
+                </label>
+              </div>
+              <m3e-form-field v-field-label variant="filled" hide-required-marker hide-subscript="always" v-else class="field"><label slot="label">{{ tr('自定义符号集') }}</label><input v-model="password.customSymbols" :aria-label="tr('自定义符号集')" maxlength="256" /></m3e-form-field>
+            </fieldset>
+            <fieldset class="generator-suboptions generator-suboptions--inline"><legend>{{ tr('可读性') }}</legend><label v-choice-label><m3e-checkbox :checked.prop="password.excludeSimilar" @input="password.excludeSimilar = ($event.target as HTMLElement &amp; { checked: boolean }).checked" />{{ tr('排除 0 O l 1 I') }}</label><label v-choice-label><m3e-checkbox :checked.prop="password.excludeAmbiguous" @input="password.excludeAmbiguous = ($event.target as HTMLElement &amp; { checked: boolean }).checked" />{{ tr('排除模糊符号') }}</label></fieldset>
+          </div>
+        </m3e-expansion-panel>
       </template>
       <template v-else-if="mode === 'word'">
         <div class="field field-wide generator-slider-field"><span>{{ tr('长度：{0}', { 0: words.length }) }}</span><m3e-slider labelled :min.prop="4" :max.prop="128" :step.prop="1"><m3e-slider-thumb :value.prop="words.length" :aria-label="tr('单词密码长度')" @input="words.length = ($event.target as HTMLElement &amp; { value: number }).value" /></m3e-slider></div>
-        <fieldset class="generator-options field-wide"><legend>{{ tr('选项') }}</legend><label v-choice-label><m3e-checkbox :checked.prop="words.firstLetterUppercase" @input="words.firstLetterUppercase = ($event.target as HTMLElement &amp; { checked: boolean }).checked"   />{{ tr('首字母大写') }}</label><label v-choice-label><m3e-checkbox :checked.prop="words.includeNumbers" @input="words.includeNumbers = ($event.target as HTMLElement &amp; { checked: boolean }).checked"   />{{ tr('附加数字') }}</label><label v-choice-label><m3e-checkbox :checked.prop="words.separatorCountsTowardsLength" @input="words.separatorCountsTowardsLength = ($event.target as HTMLElement &amp; { checked: boolean }).checked"   />{{ tr('分隔符计入长度') }}</label></fieldset>
-        <m3e-form-field v-field-label variant="filled" hide-required-marker class="field field-wide"><label slot="label">{{ tr('自定义分隔符（可选）') }}</label><input v-model="words.separator" maxlength="8" :aria-label="tr('自定义分隔符')" /></m3e-form-field>
-        <div class="field field-wide generator-slider-field"><span>{{ tr('分段长度：{0}', { 0: words.segmentLength }) }}</span><m3e-slider labelled :min.prop="0" :max.prop="20" :step.prop="1"><m3e-slider-thumb :value.prop="words.segmentLength" :aria-label="tr('分段长度')" @input="words.segmentLength = ($event.target as HTMLElement &amp; { value: number }).value" /></m3e-slider></div>
+        <fieldset class="generator-options generator-options--primary field-wide"><legend>{{ tr('选项') }}</legend><label v-choice-label><m3e-checkbox :checked.prop="words.firstLetterUppercase" @input="words.firstLetterUppercase = ($event.target as HTMLElement &amp; { checked: boolean }).checked" />{{ tr('首字母大写') }}</label><label v-choice-label><m3e-checkbox :checked.prop="words.includeNumbers" @input="words.includeNumbers = ($event.target as HTMLElement &amp; { checked: boolean }).checked" />{{ tr('附加数字') }}</label></fieldset>
+        <m3e-expansion-panel class="generator-advanced field-wide" :open.prop="hasWordSegmentRules">
+          <span slot="header" class="generator-advanced-header">
+            <m3e-icon name="tune" aria-hidden="true" />
+            <span>{{ tr('分隔符与分段') }}</span>
+            <small v-if="hasWordSegmentRules" class="generator-advanced-badge">{{ tr('已自定义') }}</small>
+          </span>
+          <div class="generator-advanced-body">
+            <m3e-form-field v-field-label variant="filled" hide-required-marker hide-subscript="always" class="field"><label slot="label">{{ tr('自定义分隔符（可选）') }}</label><input v-model="words.separator" maxlength="8" :aria-label="tr('自定义分隔符')" /></m3e-form-field>
+            <label v-choice-label class="favorite-row"><m3e-checkbox :checked.prop="words.separatorCountsTowardsLength" @input="words.separatorCountsTowardsLength = ($event.target as HTMLElement &amp; { checked: boolean }).checked" />{{ tr('分隔符计入长度') }}</label>
+            <div class="field generator-slider-field"><span>{{ tr('分段长度：{0}', { 0: words.segmentLength }) }}</span><m3e-slider labelled :min.prop="0" :max.prop="20" :step.prop="1"><m3e-slider-thumb :value.prop="words.segmentLength" :aria-label="tr('分段长度')" @input="words.segmentLength = ($event.target as HTMLElement &amp; { value: number }).value" /></m3e-slider></div>
+          </div>
+        </m3e-expansion-panel>
       </template>
       <template v-else-if="mode === 'pin'"><m3e-form-field v-field-label variant="filled" hide-required-marker class="field field-wide"><label slot="label">{{ tr('PIN 长度') }}</label><input v-model.number="pin.length" type="number" min="1" max="128" inputmode="numeric" /></m3e-form-field></template>
       <template v-else-if="mode === 'ssh'">
@@ -297,7 +369,7 @@ onMounted(async () => {
           <m3e-icon-button :aria-label="tr('刷新 Android 生成历史')" :title="tr('刷新')" :disabled="historyBusy" @click="loadHistory"><m3e-icon name="refresh"></m3e-icon></m3e-icon-button>
         </div>
         <p v-if="historyError" class="form-error" role="alert">{{ historyError }}</p>
-        <p v-else-if="historyBusy && !history.length" class="generator-history-empty">{{ tr('正在读取…') }}</p>
+        <p v-else-if="historyBusy && !history.length" class="generator-history-empty generator-history-loading"><m3e-loading-indicator class="inline-loading-indicator" aria-hidden="true"></m3e-loading-indicator><span>{{ tr('正在读取…') }}</span></p>
         <ul v-else-if="history.length" class="generator-history-list">
           <li v-for="entry in history" :key="`${entry.providerId}:${entry.id}`">
             <div class="generator-history-main">
@@ -318,3 +390,212 @@ onMounted(async () => {
     </m3e-expansion-panel>
   </section>
 </template>
+
+<style scoped>
+.generator-ssh-card {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.generator-ssh-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+.generator-ssh-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.generator-ssh-title {
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  color: var(--md-sys-color-on-surface, var(--app-text));
+  overflow-wrap: anywhere;
+}
+.generator-ssh-algo-pill {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--md-sys-color-primary-container, var(--app-selected));
+  color: var(--md-sys-color-on-primary-container, var(--app-primary));
+  font-size: 0.75rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.generator-ssh-card .generator-ssh-result {
+  display: grid;
+  gap: 12px;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  min-width: 0;
+}
+.generator-ssh-card .generator-ssh-facts {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--md-sys-color-surface-container-low, var(--app-surface-2));
+  min-width: 0;
+}
+.generator-ssh-card .generator-ssh-facts > div {
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 4px 12px;
+  min-width: 0;
+}
+.generator-ssh-card .generator-ssh-facts dt {
+  font-size: 0.78125rem;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface-variant, var(--app-muted));
+}
+.generator-ssh-card .generator-ssh-facts dd {
+  margin: 0;
+  min-width: 0;
+  font-size: 0.875rem;
+  color: var(--md-sys-color-on-surface, var(--app-text));
+  overflow-wrap: anywhere;
+}
+.generator-ssh-card .generator-ssh-facts code {
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  color: var(--md-sys-color-on-surface, var(--app-text));
+  overflow-wrap: anywhere;
+}
+.generator-ssh-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.generator-ssh-actions m3e-button {
+  max-width: 100%;
+  white-space: normal;
+}
+.generator-ssh-note {
+  margin: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--md-sys-color-surface-container-low, var(--app-surface-2));
+  color: var(--md-sys-color-on-surface-variant, var(--app-muted));
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.generator-ssh-note m3e-icon {
+  --m3e-icon-size: 18px;
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: var(--md-sys-color-primary, var(--app-primary));
+}
+.generator-ssh-note span {
+  min-width: 0;
+  color: inherit;
+}
+.generator-options--primary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  padding: 12px 4px;
+  border: 0;
+  border-top: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, var(--app-outline)) 55%, transparent);
+  border-radius: 0;
+  background: transparent;
+}
+.generator-options--primary legend {
+  padding: 0 4px 4px 0;
+  font-size: .8rem;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface-variant, var(--app-muted));
+}
+.generator-advanced {
+  border-top: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, var(--app-outline)) 55%, transparent);
+  background: transparent;
+  --m3e-expansion-panel-container-color: transparent;
+  --m3e-expansion-panel-shape: 12px;
+  --m3e-expansion-panel-open-shape: 12px;
+  --m3e-expansion-header-collapsed-height: auto;
+  --m3e-expansion-header-expanded-height: auto;
+  --m3e-expansion-header-padding-left: 4px;
+  --m3e-expansion-header-padding-right: 10px;
+  --m3e-expansion-panel-content-padding: 4px 4px 12px;
+}
+.generator-advanced-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  font-size: .875rem;
+  font-weight: 500;
+  color: var(--md-sys-color-on-surface-variant, var(--app-muted));
+}
+.generator-advanced-header m3e-icon { --m3e-icon-size: 18px; flex: 0 0 auto; }
+.generator-advanced-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--md-sys-color-secondary-container, var(--app-selected));
+  color: var(--md-sys-color-on-secondary-container, var(--app-text));
+  font-size: .72rem;
+  font-weight: 600;
+}
+.generator-advanced-body {
+  display: grid;
+  gap: 16px;
+  padding-top: 8px;
+}
+.generator-suboptions {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.generator-suboptions legend {
+  padding: 0 0 6px;
+  font-size: .8rem;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface-variant, var(--app-muted));
+}
+.generator-suboptions--inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+}
+.generator-min-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+@media (max-width: 560px) {
+  .generator-ssh-card .generator-ssh-facts > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .generator-ssh-actions m3e-button {
+    flex: 1 1 auto;
+  }
+  .generator-min-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+</style>

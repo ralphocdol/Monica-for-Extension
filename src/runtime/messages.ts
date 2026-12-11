@@ -1,3 +1,6 @@
+import type { PasskeyAssertionExtensions, PasskeyExtensionResults } from '../passkey/assertion-extensions';
+import type { PasskeyRegistrationPrf, PasskeyRegistrationPrfResult } from '../passkey/registration-prf';
+import type { LoginSummaryQuery } from '../autofill/login-summaries';
 import type { LoginItem, ProviderAccount, ProviderConflict, ProviderConflictResolution, ProviderDiagnosticExport, VaultItem } from "../core/model";
 export type { Mdbx2PendingMove } from "../providers/mdbx2/mdbx2-batch-transfer-coordinator";
 export type { Mdbx2FileExportBegin, Mdbx2FileExportChunk } from "../providers/mdbx2/local-file-export";
@@ -18,6 +21,7 @@ import type { AndroidGeneratorHistoryEntry } from "../providers/webdav/android-b
 import type { SteamInventoryOverview, SteamInventoryPage, SteamMarketListingsPage, SteamMarketQuote, SteamMarketSellBatchResult, SteamMarketSellEntry, SteamMiniProfileBackground } from "../providers/steam/steam-market";
 import type { SteamAuthorizedDevice } from "../providers/steam/steam-network";
 import type { EncryptedVaultBackup, VaultLifecycleStatus } from "../security/secure-vault-service";
+import type { Mdbx2ConflictDecision } from '../providers/mdbx2/native-contract';
 import type { AutofillSitePolicy } from "../autofill/site-policy";
 import type { AutofillCredentialIdentity } from "../autofill/credential-identity";
 
@@ -103,8 +107,8 @@ export interface SteamPendingLogin {
 }
 
 export type PasskeyRequest =
-  | { operation: "create"; challenge: string; rpId?: string; rpName: string; userId: string; userName: string; userDisplayName: string; algorithms: number[]; excludeCredentialIds: string[]; discoverable?: boolean; userVerificationRequired?: boolean; credProps?: boolean; timeoutMs?: number }
-  | { operation: "get"; challenge: string; rpId?: string; allowCredentialIds: string[]; userVerification?: "required" | "preferred" | "discouraged"; timeoutMs?: number };
+  | { operation: "create"; challenge: string; rpId?: string; rpName: string; userId: string; userName: string; userDisplayName: string; algorithms: number[]; excludeCredentialIds: string[]; discoverable?: boolean; userVerificationRequired?: boolean; credProps?: boolean; prf?: PasskeyRegistrationPrf; timeoutMs?: number }
+  | { operation: "get"; challenge: string; rpId?: string; allowCredentialIds: string[]; extensions?: PasskeyAssertionExtensions; userVerification?: "required" | "preferred" | "discouraged"; timeoutMs?: number };
 
 export interface PasskeyPromptContext {
   candidateId: string;
@@ -118,7 +122,7 @@ export interface PasskeyPromptContext {
   userVerificationMethod?: "master-password" | "windows-hello";
   unlockRequired?: boolean;
   userVerified?: boolean;
-  saveTargets: Array<{ providerId: string; name: string; sourceMode: "browser-local" | "bitwarden" }>;
+  saveTargets: Array<{ providerId: string; name: string; sourceMode: "browser-local" | "bitwarden"; prfRequiresVerification?: boolean }>;
   defaultSaveTargetId?: string;
   credentials: Array<{ itemId: string; title: string; userName: string; userDisplayName: string; sourceMode: "browser-local" | "bitwarden"; providerName: string; isLocalSource?: boolean; credentialConflict: boolean; userVerificationRequired?: boolean; useCount: number; lastUsedAt?: string }>;
   expiresAt: number;
@@ -136,8 +140,8 @@ export interface PasskeyVerificationContext {
 }
 
 export type PasskeyResult =
-  | { operation: "create"; id: string; rawId: string; response: { clientDataJSON: string; attestationObject: string; authenticatorData: string; publicKey: string; publicKeyAlgorithm: -7 | -257 }; clientExtensionResults: { credProps?: { rk: boolean } } }
-  | { operation: "get"; id: string; rawId: string; response: { clientDataJSON: string; authenticatorData: string; signature: string; userHandle: string } };
+  | { operation: "create"; id: string; rawId: string; response: { clientDataJSON: string; attestationObject: string; authenticatorData: string; publicKey: string; publicKeyAlgorithm: -7 | -257 }; clientExtensionResults: { credProps?: { rk: boolean }; prf?: PasskeyRegistrationPrfResult } }
+  | { operation: "get"; id: string; rawId: string; clientExtensionResults?: PasskeyExtensionResults; response: { clientDataJSON: string; authenticatorData: string; signature: string; userHandle: string } };
 
 export type BitwardenConnectResult =
   | { status: "authenticated"; providerId: string }
@@ -291,6 +295,8 @@ export type ExtensionRequest =
   | { type: "RUNTIME_INFO" }
   | { type: "CLIPBOARD_ARM"; digest: string }
   | { type: "VAULT_STATUS" }
+  | { type: "VAULT_PASSKEY_PRF_CREATION_GET" }
+  | { type: "VAULT_PASSKEY_PRF_CREATION_SET"; enabled: boolean }
   | { type: "VAULT_AUTO_LOCK_GET" }
   | { type: "VAULT_AUTO_LOCK_SET"; minutes: number }
   | { type: "VAULT_SETUP"; masterPassword: string }
@@ -305,7 +311,8 @@ export type ExtensionRequest =
   | { type: "VAULT_AUTHENTICATED_EXPORT"; input: import('../security/authenticated-export').VaultExportInput }
   | { type: "VAULT_STORAGE_OVERVIEW" }
   | { type: "VAULT_RECOVERY_CLEAR"; confirmed: true }
-  | { type: "VAULT_RESTORE_ENCRYPTED"; backup: EncryptedVaultBackup; backupPassword: string; replaceExisting?: boolean; currentPassword?: string }
+  | { type: "VAULT_UNIFIED_BACKUP_CHECK"; token: string }
+  | { type: "VAULT_RESTORE_ENCRYPTED"; independent?: boolean; backup: EncryptedVaultBackup; backupPassword: string; replaceExisting?: boolean; currentPassword?: string }
   | { type: "VAULT_IMPORT_ITEMS"; items: VaultItem[] }
   | { type: "VAULT_LIST_ITEMS" }
   | { type: "VAULT_ITEM_SNAPSHOT" }
@@ -356,6 +363,11 @@ export type ExtensionRequest =
   | { type: "AUTOFILL_INLINE_QUERY"; sessionId: string }
   | { type: "AUTOFILL_INLINE_FILL"; sessionId: string; itemId: string }
   | { type: "AUTOFILL_INLINE_OPEN"; sessionId: string }
+  | { type: "AUTOFILL_PICKER_OPEN"; sessionId: string }
+  | { type: "AUTOFILL_PICKER_LIST"; requestId: string; query?: LoginSummaryQuery }
+  | { type: "AUTOFILL_PICKER_FILL"; requestId: string; itemId: string; associateOrigin: boolean }
+  | { type: "AUTOFILL_PICKER_CANCEL"; requestId: string }
+  | { type: "AUTOFILL_PICKER_CHECK"; requestId: string }
   | { type: "VAULT_LIST_LOGIN_SUMMARIES"; query?: import('../autofill/login-summaries').LoginSummaryQuery }
   | { type: "VAULT_LOGIN_SECRET"; itemId: string; field: "username" | "password" }
   | { type: "VAULT_MATCH_PASSKEYS"; pageUrl: string }
@@ -495,6 +507,8 @@ export type ExtensionRequest =
   | { type: "MDBX2_SNAPSHOT_DELETE"; providerId: string; operationId: string; snapshotId: string }
   | { type: "MDBX2_SNAPSHOT_RESTORE"; providerId: string; operationId: string; snapshotId: string }
   | { type: "MDBX2_CONFLICT_LIST"; providerId: string; pageSize?: number; cursor?: string }
+  | { type: 'MDBX2_CONFLICT_REVIEW'; providerId: string; conflictId: string }
+  | { type: 'MDBX2_CONFLICT_REVIEW_RESOLVE'; providerId: string; decision: Mdbx2ConflictDecision }
   | { type: "MDBX2_CONFLICT_RESOLVE"; providerId: string; operationId: string; conflictId: string; choice: Mdbx2ConflictResolutionChoice }
   | ({ type: "PROVIDER_ATTACHMENT_TRANSFER" } & ProviderAttachmentTransferRequest)
   | { type: "PROVIDER_ATTACHMENT_LIST"; providerId: string; itemId: string; pageSize?: number; cursor?: string }

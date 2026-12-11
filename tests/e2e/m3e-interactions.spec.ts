@@ -1,10 +1,10 @@
 import { launchTestContext } from './fixtures/edge';
-import { chooseOption, dialogContent, editContentSection } from "./fixtures/material";
+import { chooseOption, dialogContent, editContentSection, editorTypeControl, expectEditorType } from "./fixtures/material";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import path from "node:path";
 
 async function start(testInfo: TestInfo) {
-  const extension = path.resolve("dist");
+  const extension = path.resolve(process.env.MONICA_UX_EXTENSION || 'dist');
   const context = await launchTestContext(testInfo.outputPath("profile"), {
     channel: "chromium", headless: true, locale: "zh-CN", colorScheme: "light",
     viewport: { width: 1280, height: 900 },
@@ -128,6 +128,7 @@ test("collapsing optional fields retains API and wallet editor drafts", async ({
       await expect(editor).toBeVisible();
       await expect(name).toHaveValue(`Synthetic ${kind} draft`);
       await editor.getByRole("button", { name: "取消", exact: true }).click();
+      await page.locator('[data-discard-dialog]').getByRole('button', { name: '放弃修改', exact: true }).click();
       await expect(editor).toHaveCount(0);
     }
   } finally { await context.close(); }
@@ -160,7 +161,7 @@ test("a narrow enlarged menu stays reachable and transfers focus to the selected
     await menu.getByRole("menuitem", { name: "条码", exact: true }).click();
     const editor = dialogContent(page, { name: "添加条码" });
     await expect(editor.getByLabel("名称 *", { exact: true })).toBeFocused();
-    await expect(editor.getByRole("combobox", { name: "项目类型", exact: true })).toHaveJSProperty("value", "BARCODE");
+    await expectEditorType(editor, "BARCODE", '项目类型');
     await expect(editor.getByLabel("条码内容", { exact: true })).toBeVisible();
   } finally { await context.close(); }
 });
@@ -196,21 +197,26 @@ test(`dismissing an open form picker retains the editor draft (${reducedMotion})
     await page.getByRole("button", { name: "新建", exact: true }).click();
     const editor = dialogContent(page, { name: "添加密码" });
     await editor.getByLabel("名称 *", { exact: true }).fill("Keep this draft");
-    const picker = editor.getByRole("combobox", { name: "项目类型", exact: true });
+    const picker = editorTypeControl(editor, '项目类型');
     await picker.click();
     await page.keyboard.press("Escape");
     await expect(picker).toHaveAttribute("aria-expanded", "false");
-    await expect(page.getByRole("listbox")).toHaveCount(0);
+    await expect(page.locator(".editor-type-menu:popover-open")).toHaveCount(0);
     await expect(editor).toBeVisible();
     await expect(editor.getByLabel("名称 *", { exact: true })).toHaveValue("Keep this draft");
     await picker.click();
-    await expect(page.getByRole("listbox")).toBeVisible();
-    // Android order: Password, API Key, then Wi-Fi.
-    await page.keyboard.press("ArrowDown");
-    await page.keyboard.press("ArrowDown");
+    await expect(page.locator(".editor-type-menu:popover-open")).toBeVisible();
+    // Follow the menu's roving keyboard state; programmatic focus does not update it.
+    const options = page.locator('.editor-type-menu:popover-open [data-editor-type-option]');
+    const values = await options.evaluateAll(nodes => nodes.map(node => node.getAttribute('data-editor-type-option')));
+    const wifiIndex = values.indexOf('WIFI');
+    expect(wifiIndex).toBeGreaterThanOrEqual(0);
+    await page.keyboard.press('Home');
+    for (let index = 0; index < wifiIndex; index++) await page.keyboard.press('ArrowDown');
+    await expect(options.nth(wifiIndex)).toBeFocused();
     await page.keyboard.press("Enter");
     const wifiEditor = dialogContent(page, { name: "添加Wi-Fi" });
-    await expect(wifiEditor.getByRole("combobox", { name: "项目类型", exact: true })).toHaveJSProperty("value", "WIFI");
+    await expectEditorType(wifiEditor, "WIFI", '项目类型');
     await expect(wifiEditor.getByLabel("SSID", { exact: true })).toBeVisible();
     await expect(wifiEditor.getByLabel("名称 *", { exact: true })).toHaveValue("Keep this draft");
   } finally { await context.close(); }
@@ -225,6 +231,7 @@ test("generator keyboard controls produce and retain the chosen settings", async
     await length.press("End");
     await length.press("ArrowLeft");
     await expect(length).toHaveJSProperty("value", 63);
+    await page.locator('.generator-advanced [slot="header"]').click();
     const custom = page.getByRole("radio", { name: "自定义符号集", exact: true });
     await custom.click();
     await expect(custom).toBeChecked();
@@ -237,6 +244,7 @@ test("generator keyboard controls produce and retain the chosen settings", async
     await page.reload();
     await navigate(page, /^生成器/);
     await expect(length).toHaveJSProperty("value", 63);
+    await page.locator('.generator-advanced [slot="header"]').click();
     await expect(custom).toBeChecked();
     await expect(page.getByRole("textbox", { name: "自定义符号集", exact: true })).toHaveValue("!@");
   } finally { await context.close(); }

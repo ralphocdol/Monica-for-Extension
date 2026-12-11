@@ -1,3 +1,7 @@
+import { evaluateAssertionExtensions, validateAssertionExtensions, type PasskeyAssertionExtensions, type PasskeyExtensionResults } from './assertion-extensions';
+import { packPasskeyMaterial, unpackPasskeyMaterial } from './extension-material';
+import { prepareRegistrationPrf, type PasskeyRegistrationPrf, type PasskeyRegistrationPrfResult } from './registration-prf';
+import { normalizeCredentialId } from './source-policy';
 import { parse as parseDomain } from "tldts";
 import { assertPasskeyCounter } from "./ownership-policy";
 import { selectPasskeyRegistrationAlgorithm, type PasskeyRegistrationAlgorithm } from "./registration-policy";
@@ -24,6 +28,9 @@ export interface PasskeyCreateInput {
   algorithms: number[];
   excludeCredentialIds: string[];
   userVerified?: boolean;
+  prf?: PasskeyRegistrationPrf;
+  /** A trusted caller checked the local preference and the selected writer. */
+  allowPrf?: boolean;
   /** Internal storage choice. UUID credentials retain the same 16 bytes in WebAuthn responses. */
   credentialIdFormat?: "uuid";
 }
@@ -34,6 +41,7 @@ export interface PasskeyCreateOutput {
   rpId: string;
   publicKeySpki: string;
   privateKeyPkcs8: string;
+  prf?: PasskeyRegistrationPrfResult;
   response: {
     clientDataJSON: string;
     attestationObject: string;
@@ -50,6 +58,8 @@ export interface PasskeyAssertionInput {
   credentialId: string;
   userHandle: string;
   privateKeyPkcs8: string;
+  extensions?: PasskeyAssertionExtensions;
+  allowCredentialIds?: string[];
   /** Defaults to ES256 for existing callers; imported credentials must pass their COSE ID. */
   algorithm?: number;
   /** Exact counter authorized by the source policy; positive counters must already be committed. */
@@ -82,6 +92,7 @@ export async function createPasskey(input: PasskeyCreateInput): Promise<PasskeyC
     : crypto.getRandomValues(new Uint8Array(32));
   const credentialId = toBase64Url(credentialBytes);
   if (input.excludeCredentialIds.includes(credentialId)) throw new Error("此凭据已被网站排除。");
+  const prf = await prepareRegistrationPrf(input.prf, input.allowPrf === true, input.userVerified === true);
   const pair = algorithm === -7
     ? await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"])
     : await crypto.subtle.generateKey({ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: Uint8Array.of(1, 0, 1), hash: "SHA-256" }, true, ["sign", "verify"]);
@@ -99,12 +110,19 @@ export async function createPasskey(input: PasskeyCreateInput): Promise<PasskeyC
   const authenticatorData = concat(rpHash, Uint8Array.of(flags), uint32(0), MONICA_AAGUID, uint16(credentialBytes.length), credentialBytes, coseKey);
   const attestationObject = encodeCbor(new Map<unknown, unknown>([["fmt", "none"], ["attStmt", new Map()], ["authData", authenticatorData]]));
   const clientDataJSON = clientData("webauthn.create", input.challenge, input.origin);
+  const keyBytes = new Uint8Array(pkcs8);
+  let privateKeyPkcs8: string;
+  try {
+    const key = toBase64(keyBytes);
+    privateKeyPkcs8 = prf?.material ? packPasskeyMaterial(key, prf.material) : key;
+  } finally { keyBytes.fill(0); }
   return {
     credentialId,
     ...(credentialIdUuid ? { credentialIdUuid } : {}),
     rpId,
     publicKeySpki: toBase64(new Uint8Array(spki)),
-    privateKeyPkcs8: toBase64(new Uint8Array(pkcs8)),
+    privateKeyPkcs8,
+    ...(prf ? { prf: prf.client } : {}),
     response: {
       clientDataJSON: toBase64Url(clientDataJSON),
       attestationObject: toBase64Url(attestationObject),
@@ -115,7 +133,7 @@ export async function createPasskey(input: PasskeyCreateInput): Promise<PasskeyC
   };
 }
 
-export async function createAssertion(input: PasskeyAssertionInput): Promise<{ response: { clientDataJSON: string; authenticatorData: string; signature: string; userHandle: string }; signCount: number }> {
+export async function createAssertion(input: PasskeyAssertionInput): Promise<{ response: { clientDataJSON: string; authenticatorData: string; signature: string; userHandle: string }; signCount: number; clientExtensionResults?: PasskeyExtensionResults }> {
   const rpId = validateRpId(input.origin, input.rpId);
   assertChallenge(input.challenge);
   const algorithm = input.algorithm ?? -7;
@@ -128,8 +146,12 @@ export async function createAssertion(input: PasskeyAssertionInput): Promise<{ r
   const rpHash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(rpId)));
   const backupEligible = input.backupEligible !== false;
   const backupState = backupEligible && input.backupState !== false;
-  const flags = 0x01 | (backupEligible ? 0x08 : 0) | (backupState ? 0x10 : 0) | (input.userVerified ? 0x04 : 0);
-  const authenticatorData = concat(rpHash, Uint8Array.of(flags), uint32(nextCount));
+  const requested = validateAssertionExtensions(input.extensions, input.allowCredentialIds ?? []);
+  const extensionOutput = await evaluateAssertionExtensions(unpackPasskeyMaterial(input.privateKeyPkcs8).fields, requested, normalizeCredentialId(input.credentialId), input.userVerified === true);
+  const signedExtensions = extensionOutput.credentialBlob ? encodeCbor(new Map([['credBlob', extensionOutput.credentialBlob]])) : new Uint8Array();
+  extensionOutput.credentialBlob?.fill(0);
+  const flags = (signedExtensions.length ? 0x80 : 0) | 0x01 | (backupEligible ? 0x08 : 0) | (backupState ? 0x10 : 0) | (input.userVerified ? 0x04 : 0);
+  const authenticatorData = concat(rpHash, Uint8Array.of(flags), uint32(nextCount), signedExtensions);
   const clientDataJSON = clientData("webauthn.get", input.challenge, input.origin);
   const clientHash = new Uint8Array(await crypto.subtle.digest("SHA-256", arrayBuffer(clientDataJSON)));
   const signatureAlgorithm = algorithm === -7 ? { name: "ECDSA", hash: "SHA-256" }
@@ -142,7 +164,8 @@ export async function createAssertion(input: PasskeyAssertionInput): Promise<{ r
       signature: toBase64Url(algorithm === -7 ? ecdsaRawToDer(rawSignature) : rawSignature),
       userHandle: input.userHandle
     },
-    signCount: nextCount
+    signCount: nextCount,
+    ...(Object.keys(extensionOutput.results).length ? { clientExtensionResults: extensionOutput.results } : {})
   };
 }
 

@@ -15,6 +15,8 @@ import { parseSshKeyMetadata, parseWifiMetadata } from "../core/special-login";
 import { wifiAdvancedDetailFields } from "../core/wifi-settings";
 import TotpCodeCell from "./TotpCodeCell.vue";
 import WebsiteIcon from "./WebsiteIcon.vue";
+import M3eIconBadge from "./M3eIconBadge.vue";
+import { vaultItemTone } from "../lib/m3e-icon-tones";
 import ProtectedValue from "./ProtectedValue.vue";
 import AttachmentPreview from "./AttachmentPreview.vue";
 import WalletCardFace from "./WalletCardFace.vue";
@@ -37,6 +39,8 @@ const props = defineProps<{
   providers: ProviderAccount[];
   consumeOtp: (item: LoginItem | TotpItem) => Promise<void>;
   readOnly?: boolean;
+  draft?: boolean;
+  sideSheet?: boolean;
   attachmentOwner?: VaultItem;
   deleteHistory?: (item: LoginItem, index: number) => Promise<void>;
 }>();
@@ -84,6 +88,8 @@ const providerName = computed(() => {
 const stateLabel = computed(() => props.item.deletedAt ? tr('在回收站') : props.item.archivedAt ? tr('已归档') : props.item.favorite ? tr('已收藏') : '');
 const detailType = computed(() => props.item.kind === 'identity' && isWalletPass(props.item) ? tr(WALLET_TEMPLATE_LABELS[props.item.walletTemplate!] ?? '卡包') : props.item.kind === "login" ? ({ WIFI: "Wi-Fi", SSH_KEY: tr('SSH 密钥'), GPG_KEY: tr('GPG 密钥'), API_KEY: "API Key", BARCODE: tr('条码') } as Record<string, string>)[props.item.loginType || ""] || itemKindLabel(props.item.kind) : itemKindLabel(props.item.kind));
 const detailIcon = computed(() => props.item.kind === "login" ? ({ WIFI: "wifi", SSH_KEY: "terminal", BARCODE: "qr_code_2" } as Record<string, string>)[props.item.loginType || ""] || itemIcon(props.item.kind) : itemIcon(props.item.kind));
+const detailTone = computed(() => vaultItemTone(props.item.kind, props.item.kind === "totp" && props.item.otpType === "STEAM"));
+const isFavoriteBadge = computed(() => !props.item.deletedAt && !props.item.archivedAt && Boolean(props.item.favorite));
 const otpSource = computed(() => props.item.kind === "totp" ? props.item : props.item.kind === "login" ? findBoundTotpItem(props.item, props.items) || props.item : undefined);
 
 function isHidden(field: DetailField): boolean {
@@ -355,35 +361,38 @@ const fieldSections = computed(() => {
 </script>
 
 <template>
-  <div class="modal-backdrop" role="presentation" @mousedown.self="emit('close')">
+  <div class="modal-backdrop" :class="{ 'workspace-detail-sheet': sideSheet }" role="presentation" @mousedown.self="emit('close')">
     <section class="editor-dialog vault-item-dialog detail-dialog" :data-item-kind="item.kind" :data-nested-dialog="readOnly?'':undefined" role="dialog" aria-modal="true" :aria-labelledby="titleId">
         <header class="detail-header">
           <div class="detail-heading">
-            <WebsiteIcon class="row-icon" :item="item" :fallback="detailIcon" />
+            <M3eIconBadge class="detail-hero-badge" :tone="detailTone" size="56px" icon-size="28px">
+              <WebsiteIcon class="row-icon" :item="item" :fallback="detailIcon" />
+            </M3eIconBadge>
             <div class="detail-title-block">
               <p class="detail-eyebrow">{{ detailType }}</p>
               <h2 :id="titleId">{{ item.title }}</h2>
-              <div v-if="stateLabel || item.categoryName" class="detail-badges"><span v-if="stateLabel">{{ stateLabel }}</span><span v-if="item.categoryName">{{ item.categoryName }}</span></div>
+              <div v-if="stateLabel || item.categoryName" class="detail-badges"><span v-if="stateLabel" :class="{ 'detail-badge--favorite': isFavoriteBadge }">{{ stateLabel }}</span><span v-if="item.categoryName">{{ item.categoryName }}</span></div>
             </div>
           </div>
           <m3e-icon-button data-dialog-close :aria-label="tr('关闭详情')" @click="emit('close')"><m3e-icon name="close"></m3e-icon></m3e-icon-button>
         </header>
 
       <div class="detail-scroll">
+        <slot name="notice" />
         <div class="detail-body">
           <div class="detail-main" style="display:flex;flex-direction:column">
             <PasskeyStatus v-if="item.kind === 'passkey'" :item="item" :providers="providers" detail />
-            <section v-if="item.kind==='opaque'" class="detail-section"><h3>{{ tr('只读保护') }}</h3><p>{{ translateRuntimeError(item.readOnlyReason) }}</p><p>{{ tr('类型 {0} · 版本 {1}', { 0: item.nativeType, 1: item.payloadSchemaVersion }) }}</p><ProtectedValue v-if="item.originalPayload!==undefined" :label="tr('完整原始内容')" :value="item.originalPayload" secret /></section>
+            <section v-if="item.kind==='opaque'" class="detail-section detail-opaque-card"><h3>{{ tr('只读保护') }}</h3><p>{{ translateRuntimeError(item.readOnlyReason) }}</p><p>{{ tr('类型 {0} · 版本 {1}', { 0: item.nativeType, 1: item.payloadSchemaVersion }) }}</p><ProtectedValue v-if="item.originalPayload!==undefined" :label="tr('完整原始内容')" :value="item.originalPayload" secret /></section>
             <ProjectCredentialNavigation v-if="members.length > 1 || projectGroups" :item-id="item.id" :members="members" @open="member => emit('open', member)"><m3e-button v-if="canDetach && item.kind==='login'" type="button" variant="text" @click="emit('detach',item)">{{ tr('拆分为独立密码') }}</m3e-button></ProjectCredentialNavigation>
-            <section v-if="item.kind === 'login' && (item.boundNoteEntryId || item.boundNoteId != null)" class="detail-section" :style="{order:rank('NOTES')}">
-              <h3>{{ tr('关联笔记') }}</h3>
-              <template v-if="linkedNote"><p>{{ linkedNote.title }}</p><m3e-button type="button" variant="tonal" @click="noteOpen = true"><m3e-icon slot="icon" name="note"/>{{ tr('查看关联笔记') }}</m3e-button></template>
-              <p v-else>{{ tr('暂时找不到关联笔记，原有关联已保留。') }}</p>
+            <section v-if="item.kind === 'login' && (item.boundNoteEntryId || item.boundNoteId != null)" class="detail-section detail-linked-note" :style="{order:rank('NOTES')}">
+              <h3 class="detail-section-title">{{ tr('关联笔记') }}</h3>
+              <div v-if="linkedNote" class="detail-linked-note-row"><p>{{ linkedNote.title }}</p><m3e-button type="button" variant="tonal" @click="noteOpen = true"><m3e-icon slot="icon" name="note"/>{{ tr('查看关联笔记') }}</m3e-button></div>
+              <p v-else class="detail-empty">{{ tr('暂时找不到关联笔记，原有关联已保留。') }}</p>
             </section>
-            <section v-if="['card','identity','billing-address'].includes(item.kind)" class="detail-section detail-card-face" style="order:-3"><WalletCardFace :item="item" :owner="attachmentOwner"/><AttachmentPreview v-if="cardFace?.imageAttachmentName" :owner="attachmentOwner||item" :name="cardFace.imageAttachmentName" :label="tr('打开卡面图片')"/></section>
-            <PasswordContentDetail v-if="item.kind==='login'" :item="item" :items="items" :providers="providers" />
+            <section v-if="['card','identity','billing-address'].includes(item.kind)" class="detail-section detail-card-face" style="order:-3"><template v-if="!draft"><WalletCardFace :item="item" :owner="attachmentOwner"/><AttachmentPreview v-if="cardFace?.imageAttachmentName" :owner="attachmentOwner||item" :name="cardFace.imageAttachmentName" :label="tr('打开卡面图片')"/></template><p v-else-if="cardFace?.imageAttachmentName">{{ cardFace.imageAttachmentName }} · {{ tr('附件请从当前数据库项目查看。') }}</p></section>
+            <PasswordContentDetail v-if="item.kind==='login'" :item="item" :items="items" :providers="providers" :draft="draft" />
             <section v-if="item.kind==='login' &amp;&amp; item.passkeyBindings" class="detail-section" :style="{order:rank('AUTHENTICATOR')}"><h3>{{ tr('Passkey 绑定') }}</h3><PasskeyBindings :raw="item.passkeyBindings" /></section>
-            <m3e-expansion-panel v-if="item.kind==='login' &amp;&amp; item.customFields.some(field=>isContentMetadata(field.name)||isCredentialMetadata(field.name))" class="detail-section" :style="{order:rank('CUSTOM_FIELDS')}"><span slot="header">{{ tr('受保护的内部字段与未来数据') }}</span><ProtectedValue :label="tr('内部字段')" :value="JSON.stringify(item.customFields.filter(field=>isContentMetadata(field.name)||isCredentialMetadata(field.name)),null,2)" secret /></m3e-expansion-panel>
+            <m3e-expansion-panel v-if="item.kind==='login' &amp;&amp; item.customFields.some(field=>isContentMetadata(field.name)||isCredentialMetadata(field.name))" class="detail-section" :style="{order:rank('CUSTOM_FIELDS')}"><span slot="header">{{ tr('高级：兼容数据') }}</span><ProtectedValue :label="tr('内部字段')" :value="JSON.stringify(item.customFields.filter(field=>isContentMetadata(field.name)||isCredentialMetadata(field.name)),null,2)" secret /></m3e-expansion-panel>
             <section v-if="item.kind === 'secure-note'" class="detail-section detail-note" aria-labelledby="detail-content-title">
               <div class="detail-section-heading"><h3 id="detail-content-title" class="detail-section-title">{{ tr('内容') }}</h3><m3e-icon-button v-if="noteContent" :aria-label="tr('复制{0}', { 0: tr('内容') })" @click="copyField({ label: tr('内容'), value: noteContent })"><m3e-icon name="content_copy"></m3e-icon></m3e-icon-button></div>
               <pre v-if="noteContent">{{ noteContent }}</pre>
@@ -401,7 +410,8 @@ const fieldSections = computed(() => {
                 <div v-for="field in section.fields" :key="field.id" class="detail-row" :class="{ 'detail-row-wide': field.wide, 'detail-row-otp': field.otp }">
                   <dt>{{ field.label }}</dt>
                   <dd>
-                    <TotpCodeCell v-if="field.otp && otpSource" :item="otpSource" class="detail-otp" allow-use show-copy-icon :consume-code="item.deletedAt ? undefined : consumeOtp" />
+                    <span v-if="field.otp && draft" data-draft-otp-disabled>{{ tr('草稿中的验证码不可使用，请打开当前已保存项目。') }}</span>
+                    <TotpCodeCell v-else-if="field.otp && otpSource" :item="otpSource" class="detail-otp" allow-use show-copy-icon :consume-code="item.deletedAt ? undefined : consumeOtp" />
                     <a v-else-if="field.href && safeHref(field.href) && !isHidden(field)" class="detail-field-value" :href="field.href" target="_blank" rel="noreferrer">{{ field.value }}</a>
                     <code v-else-if="field.mono || field.secret" class="detail-field-value">{{ isHidden(field) ? maskedDisplay(field) : field.value }}</code>
                     <span v-else class="detail-field-value">{{ isHidden(field) ? maskedDisplay(field) : field.value }}</span>
@@ -422,14 +432,23 @@ const fieldSections = computed(() => {
             <p v-if="!fieldSections.length && item.kind !== 'secure-note' && item.kind !== 'opaque' && !item.notes" class="detail-empty">{{ tr('暂无内容') }}</p>
           </div>
 
-          <aside class="detail-sidebar" aria-labelledby="detail-metadata-title">
-            <h3 id="detail-metadata-title" class="detail-section-title">{{ tr('来源与记录') }}</h3>
-            <dl class="detail-grid detail-meta">
-              <div class="detail-row"><dt>{{ tr('密码源') }}</dt><dd><span>{{ providerName }}</span></dd></div>
-              <div v-if="item.keepassGroupPath" class="detail-row"><dt>{{ tr('KeePass 分组') }}</dt><dd><span>{{ item.keepassGroupPath }}</span></dd></div>
-              <div class="detail-row"><dt>{{ tr('创建时间') }}</dt><dd><time :datetime="item.createdAt">{{ formatDateTime(item.createdAt) }}</time></dd></div>
-              <div class="detail-row"><dt>{{ tr('更新时间') }}</dt><dd><time :datetime="item.updatedAt">{{ formatDateTime(item.updatedAt) }}</time></dd></div>
-            </dl>
+          <aside class="detail-sidebar" :class="{ 'detail-sidebar--disclosure': sideSheet }" :aria-labelledby="titleId + '-metadata'">
+            <component :is="sideSheet ? 'm3e-expansion-panel' : 'div'" class="detail-metadata">
+              <span v-if="sideSheet" slot="header" class="detail-metadata-summary">
+                <m3e-icon name="history" aria-hidden="true" />
+                <span class="detail-metadata-label">
+                  <strong :id="titleId + '-metadata'">{{ tr('来源与记录') }}</strong>
+                  <small>{{ providerName }}</small>
+                </span>
+              </span>
+              <h3 v-else :id="titleId + '-metadata'" class="detail-section-title">{{ tr('来源与记录') }}</h3>
+              <dl class="detail-grid detail-meta">
+                <div v-if="!sideSheet" class="detail-row"><dt>{{ tr('密码源') }}</dt><dd><span>{{ providerName }}</span></dd></div>
+                <div v-if="item.keepassGroupPath" class="detail-row"><dt>{{ tr('KeePass 分组') }}</dt><dd><span>{{ item.keepassGroupPath }}</span></dd></div>
+                <div class="detail-row"><dt>{{ tr('创建时间') }}</dt><dd><time :datetime="item.createdAt">{{ formatDateTime(item.createdAt) }}</time></dd></div>
+                <div class="detail-row"><dt>{{ tr('更新时间') }}</dt><dd><time :datetime="item.updatedAt">{{ formatDateTime(item.updatedAt) }}</time></dd></div>
+              </dl>
+            </component>
           </aside>
         </div>
       </div>
@@ -442,6 +461,50 @@ const fieldSections = computed(() => {
         </div>
       </footer>
     </section>
-    <VaultItemDetail v-if="noteOpen && linkedNote" :item="linkedNote" :items="items" :providers="providers" :consume-otp="consumeOtp" read-only @close="noteOpen = false" />
+    <VaultItemDetail v-if="noteOpen && linkedNote" :item="linkedNote" :items="items" :providers="providers" :consume-otp="consumeOtp" :draft="draft" read-only @close="noteOpen = false" />
   </div>
 </template>
+
+<style scoped>
+.detail-metadata {
+  display: block;
+  min-width: 0;
+  --m3e-expansion-panel-container-color: var(--md-sys-color-surface-container);
+  --m3e-expansion-panel-shape: 20px;
+  --m3e-expansion-panel-open-shape: 20px;
+  --m3e-expansion-header-collapsed-height: auto;
+  --m3e-expansion-header-expanded-height: auto;
+  --m3e-expansion-panel-content-padding: 0 16px 16px;
+}
+.detail-metadata-summary { display: flex; align-items: center; min-height: 56px; min-width: 0; gap: 10px; padding-block: 8px; }
+.detail-metadata-summary > m3e-icon { flex: none; --m3e-icon-size: 22px; color: var(--md-sys-color-primary); }
+.detail-metadata-label { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.detail-metadata-label strong { font-weight: 600; }
+.detail-metadata-label small { color: var(--md-sys-color-on-surface-variant); }
+
+.detail-opaque-card,
+.detail-linked-note {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 18px;
+  background: var(--md-sys-color-surface-container-low, var(--app-surface-2));
+}
+.detail-opaque-card h3,
+.detail-opaque-card p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.detail-linked-note-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+}
+.detail-linked-note-row p {
+  margin: 0;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+</style>

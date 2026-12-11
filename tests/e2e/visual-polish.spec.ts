@@ -1,12 +1,12 @@
 import { launchTestContext } from './fixtures/edge';
-import { chooseOption, dialogContent } from "./fixtures/material";
+import { chooseOption, dialogContent, editorTypeControl } from "./fixtures/material";
 import { expect, test, type BrowserContext, type Locator } from "@playwright/test";
 import path from "node:path";
 import { installMdbx2TigaMock } from "./fixtures/mdbx2";
 import { expectNoHorizontalOverflow } from "./fixtures/layout";
 
 test("auth card omits the decorative avatar", async ({}, testInfo) => {
-  const extensionPath = path.resolve("dist"); let context: BrowserContext | undefined;
+  const extensionPath = path.resolve(process.env.MONICA_UX_EXTENSION || 'dist'); let context: BrowserContext | undefined;
   try {
     context = await launchTestContext(testInfo.outputPath("auth-polish-profile"), { channel: "chromium", headless: true, locale: "zh-CN", args: [`--disable-extensions-except=${extensionPath}`, `--load-extension=${extensionPath}`] });
     const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker"); const extensionId = new URL(worker.url()).host;
@@ -18,7 +18,7 @@ test("auth card omits the decorative avatar", async ({}, testInfo) => {
 });
 
 test("provider page is compact and decorated icon glyphs are centered", async ({}, testInfo) => {
-  const extensionPath = path.resolve("dist"); let context: BrowserContext | undefined;
+  const extensionPath = path.resolve(process.env.MONICA_UX_EXTENSION || 'dist'); let context: BrowserContext | undefined;
   try {
     context = await launchTestContext(testInfo.outputPath("provider-polish-profile"), { channel: "chromium", headless: true, locale: "zh-CN", colorScheme: "dark", viewport: { width: 1440, height: 1000 }, args: [`--disable-extensions-except=${extensionPath}`, `--load-extension=${extensionPath}`] });
     const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker"); const extensionId = new URL(worker.url()).host;
@@ -44,11 +44,12 @@ test("provider page is compact and decorated icon glyphs are centered", async ({
       const style = getComputedStyle(button);
       return [style.borderTopLeftRadius, style.borderBottomLeftRadius, style.padding, style.backgroundColor];
     }));
+    // M3E connected groups use 24px outer corners, 6px inner corners and a 3px gap.
     expect(connectionShape.map(shape => shape.slice(0, 3))).toEqual([
-      ['24px', '4px', '8px 16px'], ['4px', '4px', '8px 16px'], ['4px', '4px', '8px 16px'], ['4px', '4px', '8px 16px'], ['4px', '24px', '8px 16px']
+      ['24px', '6px', '8px 16px'], ['6px', '6px', '8px 16px'], ['6px', '6px', '8px 16px'], ['6px', '6px', '8px 16px'], ['6px', '24px', '8px 16px']
     ]);
     const firstBox = connectionBoxes[0]!, secondBox = connectionBoxes[1]!;
-    expect(secondBox.y - firstBox.y - firstBox.height).toBeCloseTo(4, 0);
+    expect(secondBox.y - firstBox.y - firstBox.height).toBeCloseTo(3, 0);
 
     await page.getByRole("button", { name: /连接 MDBX2 保险库/ }).focus();
     await page.keyboard.press("Enter");
@@ -115,7 +116,7 @@ test("provider page is compact and decorated icon glyphs are centered", async ({
 });
 
 test("manager sections remain readable with 200% text", async ({}, testInfo) => {
-  const extensionPath = path.resolve("dist"); let context: BrowserContext | undefined;
+  const extensionPath = path.resolve(process.env.MONICA_UX_EXTENSION || 'dist'); let context: BrowserContext | undefined;
   try {
     context = await launchTestContext(testInfo.outputPath("manager-large-text-profile"), {
       channel: "chromium",
@@ -239,7 +240,7 @@ test("manager sections remain readable with 200% text", async ({}, testInfo) => 
 });
 
 test("manager keeps wheel scrolling with thin scrollbars and without horizontal jitter", async ({}, testInfo) => {
-  const extensionPath = path.resolve("dist"); let context: BrowserContext | undefined;
+  const extensionPath = path.resolve(process.env.MONICA_UX_EXTENSION || 'dist'); let context: BrowserContext | undefined;
   try {
     context = await launchTestContext(testInfo.outputPath("manager-scrollbar-profile"), {
       channel: "chromium",
@@ -309,7 +310,7 @@ test("manager keeps wheel scrolling with thin scrollbars and without horizontal 
 });
 
 test("mobile manager actions remain complete with 200% text", async ({}, testInfo) => {
-  const extensionPath = path.resolve("dist"); let context: BrowserContext | undefined;
+  const extensionPath = path.resolve(process.env.MONICA_UX_EXTENSION || 'dist'); let context: BrowserContext | undefined;
   try {
     context = await launchTestContext(testInfo.outputPath("m"), {
       channel: "chromium",
@@ -356,7 +357,7 @@ test("mobile manager actions remain complete with 200% text", async ({}, testInf
 
 test("mobile manager dialogs remain complete with 200% text", async ({}, testInfo) => {
   test.slow();
-  const extensionPath = path.resolve("dist"); let context: BrowserContext | undefined;
+  const extensionPath = path.resolve(process.env.MONICA_UX_EXTENSION || 'dist'); let context: BrowserContext | undefined;
   try {
     context = await launchTestContext(testInfo.outputPath("d"), {
       channel: "chromium",
@@ -427,6 +428,7 @@ test("mobile manager dialogs remain complete with 200% text", async ({}, testInf
 
     await openSection("设置与备份");
     await page.locator('[data-settings-entry="backup"]').click();
+    await page.locator('.legacy-backup-options > summary').click();
     await page.getByRole("button", { name: "导出加密整库备份" }).click();
     dialog = dialogContent(page, { name: "导出加密整库备份" });
     await audit("备份", dialog);
@@ -436,7 +438,7 @@ test("mobile manager dialogs remain complete with 200% text", async ({}, testInf
 });
 
 test("manager dialogs use one-column large-text forms", async ({}, testInfo) => {
-  const extensionPath = path.resolve("dist"); let context: BrowserContext | undefined;
+  const extensionPath = path.resolve(process.env.MONICA_UX_EXTENSION || 'dist'); let context: BrowserContext | undefined;
   try {
     context = await launchTestContext(testInfo.outputPath("dialog-large-text-profile"), {
       channel: "chromium",
@@ -471,9 +473,9 @@ test("manager dialogs use one-column large-text forms", async ({}, testInfo) => 
     const editor = dialogContent(page, { name: "添加密码" });
     await expect(editor).toBeVisible();
     await expectDirectChildrenSeparated(editor.locator(".login-item-form"));
-    const type = await editor.getByRole("combobox", { name: "项目类型", exact: true }).boundingBox();
-    const destination = await editor.getByRole("combobox", { name: "保存到", exact: true }).boundingBox();
-    expect(destination!.y).toBeGreaterThan(type!.y + type!.height);
+    const type = await editorTypeControl(editor).boundingBox();
+    const destination = await editor.locator('[data-editor-storage]').boundingBox();
+    expect(destination!.y).toBeGreaterThanOrEqual(type!.y + type!.height);
     await expectVisibleIconsFit(editor);
     await expectNoHorizontalOverflow(editor);
     await page.screenshot({ path: testInfo.outputPath("manager-large-text-editor.png"), animations: "disabled" });
@@ -481,7 +483,7 @@ test("manager dialogs use one-column large-text forms", async ({}, testInfo) => 
 });
 
 test("MDBX2 WebDAV join dialog keeps large-text controls separated at 800px", async ({}, testInfo) => {
-  const extensionPath = path.resolve("dist"); let context: BrowserContext | undefined;
+  const extensionPath = path.resolve(process.env.MONICA_UX_EXTENSION || 'dist'); let context: BrowserContext | undefined;
   try {
     context = await launchTestContext(testInfo.outputPath("join-profile"), {
       channel: "chromium",
@@ -522,7 +524,7 @@ test("MDBX2 WebDAV join dialog keeps large-text controls separated at 800px", as
 });
 
 test("MDBX2 conflict manager is flat explicit and usable at 375px with large text", async ({}, testInfo) => {
-  const extensionPath = path.resolve("dist"); let context: BrowserContext | undefined;
+  const extensionPath = path.resolve(process.env.MONICA_UX_EXTENSION || 'dist'); let context: BrowserContext | undefined;
   try {
     context = await launchTestContext(testInfo.outputPath("mdbx2-conflict-polish-profile"), { channel: "chromium", headless: true, locale: "zh-CN", colorScheme: "dark", viewport: { width: 375, height: 900 }, args: [`--disable-extensions-except=${extensionPath}`, `--load-extension=${extensionPath}`] });
     const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker"); const extensionId = new URL(worker.url()).host;
@@ -534,7 +536,7 @@ test("MDBX2 conflict manager is flat explicit and usable at 375px with large tex
       let conflictResolved = false;
       Object.defineProperty(chrome.runtime, "sendMessage", {
         configurable: true,
-        value: async (message: { type?: string; choice?: "local-wins" | "incoming-wins" }) => {
+        value: async (message: { type?: string; decision?: { choice: string; token: string } }) => {
           if (message.type === "PROVIDER_LIST") {
             const response = await originalSend(message);
             if (!response.ok || !Array.isArray(response.data)) return response;
@@ -549,9 +551,14 @@ test("MDBX2 conflict manager is flat explicit and usable at 375px with large tex
           } };
           if (message.type === "MDBX2_SYNC_STATUS") return { ok: true, data: { configured: true, registered: true, initialized: true, hasLocalChanges: conflictResolved, pendingBootstrap: false, pendingSegment: false, pendingRemoteAcknowledgement: false, remoteStreamCount: 2, blockedStreamCount: 0, blobTransferCount: 0, verifiedRemoteBlobCount: 3 } };
           if (message.type === "MDBX2_CONFLICT_LIST") return { ok: true, data: { items: conflictResolved ? [] : [{ conflictId: "22222222-2222-4222-8222-222222222222", objectType: "entry", objectId: "33333333-3333-4333-8333-333333333333", displayTitle: "工作账号", contentType: "login", conflictingFields: ["title_ct", "payload", "project_id"], createdAt: "2026-08-02T00:00:00Z" }] } };
-          if (message.type === "MDBX2_CONFLICT_RESOLVE") {
+          if (message.type === "MDBX2_CONFLICT_REVIEW") return { ok: true, data: {
+            version: 1, conflictId: '22222222-2222-4222-8222-222222222222', objectId: '33333333-3333-4333-8333-333333333333', token: 'synthetic-reviewed-revision', canMerge: true, canKeepBoth: true,
+            fields: [{ id: 'title', localJson: '"Local title"', incomingJson: '"Incoming title"', mergeable: true }, { id: 'payload:content', localJson: '"Local secret"', incomingJson: '"Incoming secret"', mergeable: true }, { id: 'collection', localJson: '"Local folder"', incomingJson: '"Incoming folder"', mergeable: true }]
+          } };
+          if (message.type === "MDBX2_CONFLICT_REVIEW_RESOLVE") {
+            if (message.decision?.token !== 'synthetic-reviewed-revision' || message.decision.choice !== 'incoming-wins') return { ok: false, error: 'Unexpected test decision' };
             conflictResolved = true;
-            return { ok: true, data: { resolved: true, alreadyResolved: false, conflictId: "22222222-2222-4222-8222-222222222222", objectType: "entry", objectId: "33333333-3333-4333-8333-333333333333", choice: message.choice, resolvedAt: "2026-08-02T00:01:00Z" } };
+            return { ok: true, data: { resolved: true, alreadyResolved: false, conflictId: "22222222-2222-4222-8222-222222222222", duplicateObjectId: null } };
           }
           return originalSend(message);
         }
@@ -564,12 +571,13 @@ test("MDBX2 conflict manager is flat explicit and usable at 375px with large tex
     await page.getByRole("button", { name: "管理 MDBX2" }).click();
 
     const dialog = dialogContent(page, { name: "管理 冲突演示库" });
+    await dialog.getByRole("tab", { name: "冲突与历史", exact: true }).click();
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("button", { name: /工作账号/ })).toBeVisible();
     await expect(dialog).not.toContainText("22222222-2222-4222-8222-222222222222");
     await expect(dialog).not.toContainText("33333333-3333-4333-8333-333333333333");
     const panel = dialog.locator(".mdbx2-conflict-panel");
-    await expect(panel).toHaveCSS("border-radius", "8px");
+    await expect(panel).toHaveCSS("border-radius", "20px");
     await expect(panel).toHaveCSS("background-image", "none");
     await expectCentered(dialog.locator(".mdbx2-conflict-icon"), dialog.locator(".mdbx2-conflict-icon m3e-icon"));
     const closeButton = dialog.getByRole("button", { name: "关闭 MDBX2 设置" });
@@ -582,13 +590,15 @@ test("MDBX2 conflict manager is flat explicit and usable at 375px with large tex
     const conflictRow = dialog.getByRole("button", { name: /工作账号/ });
     await conflictRow.scrollIntoViewIfNeeded();
     await conflictRow.click();
-    await expect(dialog.getByText("标题", { exact: true })).toBeVisible();
-    await expect(dialog.getByText("内容", { exact: true })).toBeVisible();
-    await expect(dialog.getByText("位置", { exact: true })).toBeVisible();
+    await dialog.getByRole('button', { name: '授权读取双方内容', exact: true }).click();
+    const review = dialog.locator('[data-conflict-review]');
+    for (const label of ['标题', '内容', '位置']) await expect(review.getByText(label, { exact: true })).toBeVisible();
+    await expect(review).not.toContainText('Local secret');
+    await expect(review).not.toContainText('Incoming secret');
     await dialog.getByRole("button", { name: "采用传入版本" }).click();
-    const confirm = dialog.getByRole("button", { name: "确认采用传入版本" });
-    await expect(confirm).toBeFocused();
-    await expect(dialog.getByText("当前浏览器中的并发修改会被替换", { exact: false })).toBeVisible();
+    const confirm = review.getByRole("button", { name: "确认保存", exact: true });
+    await expect(confirm).toBeEnabled();
+    await expect(review.getByText("所选版本会成为新的同步变更。保存时重新核对双方版本，变化时停止。", { exact: true })).toBeVisible();
     await expectNoHorizontalOverflow(dialog);
     // Preserve the narrow dialog viewport before confirming the mutation.
     await page.screenshot({ path: testInfo.outputPath("mdbx2-conflict-manager.png") });
@@ -598,7 +608,7 @@ test("MDBX2 conflict manager is flat explicit and usable at 375px with large tex
 });
 
 test("MDBX2 snapshot manager is flat bounded and usable at 375px with large text", async ({}, testInfo) => {
-  const extensionPath = path.resolve("dist"); let context: BrowserContext | undefined;
+  const extensionPath = path.resolve(process.env.MONICA_UX_EXTENSION || 'dist'); let context: BrowserContext | undefined;
   try {
     context = await launchTestContext(testInfo.outputPath("mdbx2-snapshot-polish-profile"), { channel: "chromium", headless: true, locale: "zh-CN", colorScheme: "dark", viewport: { width: 375, height: 1000 }, args: [`--disable-extensions-except=${extensionPath}`, `--load-extension=${extensionPath}`] });
     const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker"); const extensionId = new URL(worker.url()).host;
@@ -675,9 +685,10 @@ test("MDBX2 snapshot manager is flat bounded and usable at 375px with large text
     await page.getByRole("button", { name: "管理 MDBX2" }).click();
 
     const dialog = dialogContent(page, { name: "管理 快照演示库" });
+    await dialog.getByRole("tab", { name: "文件夹与快照", exact: true }).click();
     const panel = dialog.locator(".mdbx2-snapshot-panel");
     await expect(panel).toBeVisible();
-    await expect(panel).toHaveCSS("border-radius", "8px");
+    await expect(panel).toHaveCSS("border-radius", "20px");
     await expect(panel).toHaveCSS("background-image", "none");
     await expect(dialog.getByText("发布前", { exact: true })).toBeVisible();
     await expect(dialog).not.toContainText("22222222-2222-4222-8222-222222222222");
@@ -721,7 +732,7 @@ test("MDBX2 snapshot manager is flat bounded and usable at 375px with large text
 
 for (const width of [375, 768, 1280, 1440]) {
   test(`manager has no horizontal overflow at ${width}px`, async ({}, testInfo) => {
-    const extensionPath = path.resolve("dist"); let context: BrowserContext | undefined;
+    const extensionPath = path.resolve(process.env.MONICA_UX_EXTENSION || 'dist'); let context: BrowserContext | undefined;
     try {
       context = await launchTestContext(testInfo.outputPath(`viewport-${width}-profile`), { channel: "chromium", headless: true, locale: "zh-CN", viewport: { width, height: 900 }, args: [`--disable-extensions-except=${extensionPath}`, `--load-extension=${extensionPath}`] });
       const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker"); const extensionId = new URL(worker.url()).host;
@@ -737,7 +748,7 @@ for (const width of [375, 768, 1280, 1440]) {
 }
 
 test("compact login list actions remain fully visible at a 1280px store viewport", async ({}, testInfo) => {
-  const extensionPath = path.resolve("dist"); let context: BrowserContext | undefined;
+  const extensionPath = path.resolve(process.env.MONICA_UX_EXTENSION || 'dist'); let context: BrowserContext | undefined;
   try {
     context = await launchTestContext(testInfo.outputPath("table-polish-profile"), { channel: "chromium", headless: true, locale: "zh-CN", viewport: { width: 1280, height: 800 }, args: [`--disable-extensions-except=${extensionPath}`, `--load-extension=${extensionPath}`] });
     const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker"); const extensionId = new URL(worker.url()).host;
@@ -758,7 +769,7 @@ test("compact login list actions remain fully visible at a 1280px store viewport
     expect((await row.boundingBox())!.height).toBeLessThanOrEqual(84);
     const tableLayout = await tableWrap.evaluate((element) => ({ clientWidth: element.clientWidth, scrollWidth: element.scrollWidth, tableWidth: element.querySelector("table")?.getBoundingClientRect().width }));
     expect(tableLayout.scrollWidth, JSON.stringify(tableLayout)).toBeLessThanOrEqual(tableLayout.clientWidth);
-    const finalAction = page.getByRole("button", { name: "删除登录项" });
+    const finalAction = row.locator(".item-card-more");
     const bounds = await finalAction.boundingBox();
     expect(bounds).not.toBeNull();
     expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(1280);
@@ -767,22 +778,21 @@ test("compact login list actions remain fully visible at a 1280px store viewport
     await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
     const mobileRow = (await row.boundingBox())!;
     const mobileActions = (await row.locator(".item-card-actions").boundingBox())!;
-    // At 200% text the shared card retains its title, summary, source and date.
+    // At 200% text the compact card retains its title/summary; metadata moves into More.
     expect(mobileRow.height).toBeLessThanOrEqual(256);
     expect(mobileActions.x + mobileActions.width).toBeLessThanOrEqual(375);
     expect(mobileActions.y + mobileActions.height).toBeLessThanOrEqual(mobileRow.y + mobileRow.height + 1);
     await expectNoHorizontalOverflow(page.locator("html"));
-    // Pad to four actions (the most a row offers) whatever the source provides.
-    await row.locator(".item-card-actions").evaluate((cell) => {
-      const template = cell.querySelector("m3e-icon-button")!;
-      while (cell.querySelectorAll("m3e-icon-button").length < 4) cell.append(template.cloneNode(true));
-    });
-    await expect(row.locator(".item-card-actions m3e-icon-button")).toHaveCount(4);
-    const fourActionRow = (await row.boundingBox())!;
-    const fourActions = (await row.locator(".item-card-actions").boundingBox())!;
-    expect(fourActionRow.height).toBeLessThanOrEqual(256);
-    expect(fourActions.x + fourActions.width).toBeLessThanOrEqual(375);
-    await expectNoHorizontalOverflow(page.locator("html"));
+    await expect(row.locator(".item-card-actions m3e-icon-button")).toHaveCount(1);
+    await row.locator('.item-card-more').click();
+    const menu = page.locator('.vault-ctx-menu');
+    for (const action of ['edit', 'attachments', 'delete']) {
+      const target = menu.locator(`[data-context-action="${action}"]`);
+      await target.scrollIntoViewIfNeeded();
+      await expect(target).toBeInViewport();
+    }
+    await expectNoHorizontalOverflow(menu);
+    await page.keyboard.press('Escape');
   } finally { await context?.close(); }
 });
 

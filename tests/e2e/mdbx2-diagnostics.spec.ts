@@ -1,5 +1,6 @@
+import { launchTestContext } from './fixtures/edge';
 import { dialogContent } from "./fixtures/material";
-import { chromium, expect, test, type BrowserContext, type Locator } from "@playwright/test";
+import { expect, test, type BrowserContext, type Locator } from "@playwright/test";
 import path from "node:path";
 import { installMdbx2TigaMock } from "./fixtures/mdbx2";
 import { expectNoHorizontalOverflow } from "./fixtures/layout";
@@ -17,7 +18,7 @@ test("MDBX2 diagnostics refresh safely and remain readable in narrow large-text 
   const extensionPath = path.resolve("dist");
   let context: BrowserContext | undefined;
   try {
-    context = await chromium.launchPersistentContext(testInfo.outputPath("mdbx2-diagnostics-profile"), {
+    context = await launchTestContext(testInfo.outputPath("mdbx2-diagnostics-profile"), {
       channel: "chromium",
       headless: true, locale: "zh-CN",
       colorScheme: "dark",
@@ -150,9 +151,18 @@ test("MDBX2 diagnostics refresh safely and remain readable in narrow large-text 
     await page.getByRole("button", { name: "管理 MDBX2" }).click();
 
     const dialog = dialogContent(page, { name: "管理 健康检查演示库" });
+    await dialog.getByLabel("显示名称", { exact: true }).fill("Synthetic draft name");
+    await dialog.getByRole("tab", { name: "诊断与安全", exact: true }).click();
+    await expect(dialog.getByLabel("显示名称", { exact: true })).toHaveCount(0);
+    await expect(dialog.getByLabel("WebDAV 地址 *", { exact: true })).toHaveCount(0);
+    await expect(dialog.locator('.mdbx2-history-panel')).toBeHidden();
+    await dialog.getByRole("tab", { name: "连接与设置", exact: true }).click();
+    await expect(dialog.getByLabel("显示名称", { exact: true })).toHaveValue("Synthetic draft name");
+    await expect(dialog.getByLabel("WebDAV 地址 *", { exact: true })).toHaveValue("https://dav.example.test");
+    await dialog.getByRole("tab", { name: "诊断与安全", exact: true }).click();
     const panel = dialog.locator(".mdbx2-diagnostics-panel");
     await expect(panel).toBeVisible();
-    await expect(panel).toHaveCSS("border-radius", "8px");
+    await expect(panel).toHaveCSS("border-radius", "20px");
     await expect(panel).toHaveCSS("background-image", "none");
     await expect(panel.getByText("发现 2 项需要关注的诊断信号", { exact: true })).toBeVisible();
     await expect(panel.getByText("存在长期未活动设备", { exact: true })).toBeVisible();
@@ -177,6 +187,7 @@ test("MDBX2 diagnostics refresh safely and remain readable in narrow large-text 
     expect((await historyAction.boundingBox())?.height).toBeGreaterThanOrEqual(44);
     await historyAction.click();
     await expect(dialog.locator(".mdbx2-history-panel")).toBeFocused();
+    await dialog.getByRole("tab", { name: "诊断与安全", exact: true }).click();
     await panel.scrollIntoViewIfNeeded();
     await refresh.click();
     await expect(panel.getByRole("alert")).toContainText("无法完成只读健康检查");
@@ -197,6 +208,12 @@ test("MDBX2 diagnostics refresh safely and remain readable in narrow large-text 
     expect(await page.evaluate(() => (window as Window & { __mdbx2DiagnosticsRequests?: number }).__mdbx2DiagnosticsRequests)).toBe(3);
     await panel.locator(".mdbx2-health-guidance-row").first().scrollIntoViewIfNeeded();
     await page.screenshot({ path: testInfo.outputPath("mdbx2-health-guidance-dark-375-200.png") });
+    const guidanceLayout = await panel.locator('.mdbx2-health-guidance-row').evaluateAll(rows => rows.map(row => {
+      const outer = row.getBoundingClientRect().toJSON();
+      const texts = [...row.querySelectorAll('[slot="header"] strong, [slot="header"] small, .mdbx2-health-guidance-severity')].map(text => text.getBoundingClientRect().toJSON());
+      return { outer, texts, fits: texts.every(box => box.top >= outer.top - 1 && box.bottom <= outer.bottom + 1 && box.left >= outer.left - 1 && box.right <= outer.right + 1) };
+    }));
+    expect(guidanceLayout.every(row => row.fits), JSON.stringify(guidanceLayout)).toBe(true);
 
     const details = panel.locator(".mdbx2-diagnostics-details");
     await expect(details).not.toHaveAttribute("open", "");

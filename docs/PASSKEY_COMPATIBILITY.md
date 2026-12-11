@@ -1,5 +1,15 @@
 # Passkey 跨客户端策略
 
+2026-12-05：支持 Android 333 从 Google 凭据交换导入后的 PRF、credBlob 和 largeBlob 材料。Android 备份与 KeePass 的 `monica-passkey-blobs-v1:` 完整封装、MDBX 的 `fido2_extensions` 保留在原加密记录中。KeePass 同时保留受保护的 Monica 完整数据与 KPEX 签名私钥；仅支持 KPEX 的第三方客户端不会因此自动获得 PRF/blob 能力。
+
+认证支持 `prf.eval` / `evalByCredential`、`getCredBlob` 和 `largeBlob.read`；PRF 使用原 `credWithUV`，经当前网站/RP、所选凭据与用户验证检查后按 WebAuthn 域分隔计算。credBlob 写入带 ED 标志的签名 authenticatorData，浏览器客户端结果使用 ArrayBuffer，JSON 序列化使用 Base64URL。largeBlob 写入返回 `written:false`，不声称保存。注册支持标准 `extensions.prf`；注册 blob、条件式 UI、跨 frame 及其他不支持的扩展仍留给浏览器原生认证器。
+
+与 Android 1.0.335 对齐：「为新 Passkey 启用 PRF」默认关闭，只在创建时读取，现有 Passkey 的材料和使用能力不变。仅当网站请求标准 `extensions.prf`、设置开启、用户通过验证且所选的本地库、KeePass 或 MDBX 能保存完整封装时，注册才创建两份独立的 32 字节种子。使用 `credWithUV` 计算 `HMAC-SHA-256(seed, SHA-256(UTF-8("WebAuthn PRF") || 0x00 || input))`；`prf.eval` 有输入时，网站收到派生结果。关闭或保存到 Bitwarden 时，标准请求得到 `prf.enabled: false`；不请求 PRF 或只传原始 `hmac-secret` 时没有 PRF 输出。注册时拒绝 `evalByCredential`，已有凭据认证可继续使用它。含 PRF 的凭据可整库加密备份或导出为加密 ZIP、KDBX；不能导出为明文 Monica JSON 或未加密 ZIP。[Android 335 与浏览器双向验证](verification/passkey-registration-prf-335.md)。
+
+含派生结果的注册回执及 PRF/blob 认证回执使用当前解锁会话密钥加密，认证元数据绑定来源文档、tab/frame、请求和项目；锁定或换解锁会话拒绝恢复。原有完成回执的取消竞态保护保留。限制未知字段、密钥长度、PRF 输入和映射大小，largeBlob 限 64 KiB，校验 DEFLATE 精确边界并流式限制解压输出。Bitwarden 和 Android 333 邻近传输协议不能无损承载这些材料，明确拒绝，不剥离后迁移。
+
+2026-11-29：浏览器 JSON 参数解析器可能为登录请求补入 `credProps:false` 与 `enforceCredentialProtectionPolicy:false`。接管策略忽略这两个已知关闭值；`credProps:true` 登录及其他不支持扩展仍交回原生，不能将未知参数一律忽略。注册、RP/origin、用户验证、计数和私钥格式政策不变。原用户具体站点与环境未提供，本次修复不等同于复现该用户的所有故障。
+
 2026-10-05 工作区更新：加密 Android ZIP/MDBX2 的便携密钥导入与 assertion 已补齐 RS256、PS256、Ed25519，保留 ES256。本地／KeePass／MDBX2 新建可按网站顺序协商 ES256 或 RS256；标准 Bitwarden FIDO2 写入仍限定 ES256，RSA-only 请求不提供该保存位置。已增加锁定时的独立安全窗口解锁与请求继续。真实 Edge 验签、测试边界和剩余可用性差距见 [专项审查](passkey-autofill-usability-317.md)；这不是新版本发布或 Android 真机互通完成声明。
 
 正式版 0.1.37 按项目的真实 `providerRefs` 与密码源类型选择策略。`sourceMode` 表达私钥来源，不能证明当前存在同步关系。本版包含 2026-09-14 独立审查后的历史回退保护；此前标为 0.1.39 的本地开发包没有包含该保护，其文档保留为阶段验证记录。
@@ -47,3 +57,9 @@ BE 是注册时的协议属性，BS 表示备份状态。插件保留明确标�
 Android 真机 Credential Manager、真实网站账户、真实 Bitwarden/Vaultwarden 并发及 BE/BS 跨 Android 往返不包含在本轮合成测试中。
 
 本机统计不作为跨设备累计总数。它们不会触发上传；用户真正编辑或导出项目时，原有可移植字段和历史统计仍可随内容保留。详情见 [0.1.39 验证记录](verification/VALIDATION-0.1.39.md)。
+
+## 扩展更新后的页面与失败建议
+
+已打开网页的 MAIN wrapper 和 isolated script 不会随扩展重载自动更新。当前 isolated context 能识别失效时，会以 NotAllowedError 结束请求并显示静态刷新建议；不宣称无刷新重接。没有运行中的 isolated script 时，仍沿用 MAIN 就绪超时与原生验证器路径。先保存网页未提交内容，再手动刷新并重新发起网站请求。
+
+失效连接不进行通信重试，也不重放 create/get；正常短暂 transport 错误继续沿用原候选身份的有界重试和提交回执。失效发生在提交后不能证明未写入，网站与 Monica 的记录均需核对。界面只使用静态分类建议，不记录 challenge、凭据或私钥；同源、RP、UV、锁定及签名计数保护不变。详情帮助明确：网站保留的计数或备份属性不能通过修改本地数字修复，必要时用原设备或其他登录方式进入网站重新注册。

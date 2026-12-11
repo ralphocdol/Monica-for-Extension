@@ -1,8 +1,101 @@
 # Monica Extension 开发记录 / Development changelog
 
-> 1.0.105 开发期间的改动记录 / Changes recorded during 1.0.105 development
+> 1.0.107 开发期间的改动记录（保留此前开发背景）；本次正式发行范围见 [1.0.107 发行说明](Monica-Extension-1.0.107.md)。 / Development notes through 1.0.107 (including earlier context); see the [1.0.107 release notes](Monica-Extension-1.0.107.md) for this release.
 
 ## 中文
+
+- 未发布：Wi-Fi、条码编辑器支持从图片填写；保存密码前可预览验证码，HOTP 计数不会因预览改变。
+
+- 未发布：新建或编辑密码时，可在具体凭据组配置内嵌验证器，支持手动配置、粘贴链接及识别二维码图片，随所属密码一起保存。
+
+- 未发布：筛选和设置的选项移除重复的直角焦点框，键盘焦点沿着当前圆角，选中仍以底色和勾号标示。
+- 未发布：管理器的筛选、表单、密码源和管理弹窗用填充式控件与色面分组，减少层层描边和重复说明。新建与详情仍从右侧展开；保留键盘焦点和关键操作确认。
+- 未发布：整理工具栏弹窗的色面和操作层级，移除站点信息、解锁区与底部入口的装饰描边，保留键盘焦点提示。
+- 未发布：文件导出先选格式，不兼容时可直接切换到 Monica JSON；安全发送可原地连接 Bitwarden 或 Vaultwarden。保护设置按需展开修改，加密备份分为创建和恢复。改善窄窗大字号的底栏、编辑器及工具栏解锁页，精简 KeePass、Bitwarden 与 MDBX 弹窗说明。
+- 未发布：调整管理页的导航、搜索与操作栏、标题和结果分组。项目列表以 Material 3 色面区分行和选中状态。清理列表、设置和工具栏的重复说明，更新页的构建标识和扩展 ID 收到「版本详情」。
+- 未发布：桌面管理页的新建表单与条目详情从右侧展开，窄窗使用全屏表单并遵循系统的减少动态效果设置。
+- 未发布：Wi-Fi 同步改用 Material 3 Expressive 分段设备列表与连接按钮组，按需显示二维码或输入配对链接。同步设置默认折叠，保留安装指引、传输状态与接收确认。
+- 未发布：Material 3 Expressive 组件升级到 2.14.1。保留现有主题配色，适配列表读屏名称和详情页焦点。
+- 未发布：更新 Google Material Symbols 至 0.50.0，保留原有图标及其选中态。
+- 未发布：Wi-Fi 同步把扫码和粘贴链接的入口放到页首，新建和详情统一侧栏样式，详情的来源与时间可展开查看。
+- 未发布：修复管理页、工具栏弹窗和自动填充选择器的小图标偏移。
+
+- 未发布：Bitwarden 连接弹窗在窄窗大字号下可用滚轮到达底部操作，KeePass 与 Bitwarden 的 Tab 顺序正常经过操作区。缩短工具栏锁定页并纠正解锁提示，调整设置说明、Steam 窄窗详情和 SSH 结果布局。
+
+- Bitwarden 同步跳过无法解密、缺组织密钥或未知类型的远端项目时，保留未确认修改及持久回执；恢复可读后继续同步，受回读阻塞的已提交回执也继续保留。备用账号资料接口取得的有效 ID 写入加密缓存，缺失或无效的同步 ID 不再清掉有效缓存。 详见 [验证记录](../verification/bitwarden-partial-sync-recovery.md)。
+
+- 未发布：补齐 Bitwarden 创建失败／结果未知冲突在再次同步与重启后的防误删保护；只有与当前条目身份一致、无待确认创建操作的远端删除证据才开放接受删除。新迁移计划在哈希和持久化前用目标 Cipher 密钥补齐 URI 校验值，保留 URI 字节、顺序和匹配规则；旧的已尝试计划不改写。详见 [验证记录](../verification/bitwarden-conflict-uri-followup.md)。
+
+- 后续 Release 同时提供 Firefox XPI 及校验文件，Preview 自动下载并核对同批 Firefox 产物后再发布；缺包或不一致阻止更新。现阶段明确标为未签名，仅供临时加载，正常永久安装仍需 Mozilla 签名。
+
+- 修复窄屏大字号下较长项目类型撑高编辑器标题、挤出保存按钮的问题；类型保留完整名称提示，列表主操作维持至少 44px 点击区域。浏览器回归更新为改版后的更多菜单、备注编辑和数据库信息展开流程。
+
+- 与 Android 335 对齐，为新建 Passkey 提供默认关闭的 PRF 开关；旧凭据保留原 PRF。含 PRF 的文件导出要求加密；Android 备份省略默认 ES256 算法时仍能用原凭据登录。
+
+- 支持 Android 333 导入 Passkey 的 PRF、credBlob、largeBlob：保留完整密钥材料，支持经用户验证的 PRF、签名 credBlob 与 largeBlob 读取，响应回执加密绑定当前会话。Bitwarden 和不支持这些字段的邻近传输明确拒绝，避免材料丢失。
+
+- 收紧 Passkey 绑定与结构化详情字段：先展示网站和账号摘要，展开后逐项查看，收起即重新隐藏秘密内容；复制与显隐使用有明确标签的正式图标。恢复副本改为紧凑列表和统一密码输入，保留受保护副本、取消与删除确认。
+
+- 逐项重整二级页面与弹窗：设置、密码源、备份恢复、历史和内容编辑采用更清晰的分组与操作层级，统一正式图标并适配大字号。账号选择窗按结果数量收紧布局，单条结果的填充按钮靠近列表；保留目标网站、跨页面提示、可选关联及锁定保护。
+
+- 重新设计密码编辑器、存储位置与添加内容入口的图标，统一视觉重量并区分密码、API 密钥、令牌与验证等用途；适配主题与深浅色，保留窄窗、大字号及原有编辑操作。
+
+- 表单旁新增「选择其他账号」：独立窗口搜索和分页查看全部登录项，网站没有推荐项也可选择后填写原表单。支持可选关联当前网站，默认不勾选；保留原网站和账号内容，仅追加来源地址。页面改变、锁定、取消及请求过期后停止填写，原有网站匹配和免解锁权限不变。
+
+- 重整管理页导航与上下文工具栏，让已启用筛选直接可见并可逐项移除；项目列表改为紧凑行，编辑、复制、附件、历史和恢复操作收进右键／更多菜单，支持键盘、触屏入口和多选。修复菜单进入编辑后焦点丢失、解锁后普通刷新误关菜单，以及迟到密码读取跨锁定写剪贴板的问题；保留窄屏 Passkey 状态、验证码和锁定提示。修正导入导出页备份入口的图标拉伸，统一使用正式图标，不使用 emoji 占位。
+
+- 进一步精简设置、生成器、密码源和钱包编辑器：低频说明与高级选项按需展开，MDBX 管理按连接、数据、历史和诊断分区；钱包卡面改为紧凑入口，打开后编辑预览、图片及显示方式。统一圆形图标与操作层级，保留已有配置和附件。
+
+- 按桌面端重整新建密码页：紧凑存储位置、顶部类型与收藏、连续账号字段，补充信息按需添加；已有内容自动显示。数据库选择改用独立 M3E 菜单，展开不再挤动表单；API 令牌和其他共用编辑器同步精简层级。
+
+- 全面重整工具栏自动填充弹窗：紧凑品牌与锁定状态、去重的网站信息、圆形图标、M3E 分组列表和底部入口；解锁与 Passkey 说明按需展开，Windows Hello 保留管理页入口。新增主密码显隐切换，清空或成功解锁后自动隐藏，适配窄窗、大字号及减少动态效果。
+
+- 重新整理新建项目选择和各类编辑表单：圆形图标、分组卡片、双栏字段及按需展开的补充信息。保留字段内容、保存与取消行为，并适配窄屏和大字号。
+- 统一备份、恢复副本、运行诊断与密码源卡片的层级；收紧自动填充排除项空状态，减少不必要的留白。
+- 修复库内包含仅有元数据的 Passkey 时导入导出设置页空白：不兼容的导出格式显示提示，可改选 Monica JSON，导入入口保持可用。
+
+- 精简「解锁与保护」页的常驻说明，以 Material 3 Expressive 控件整理自动锁定、剪贴板清理和 Windows Hello；详细说明按需展开，保留原有校验与确认流程。
+
+- 移除 CLI 联动开关、侧栏管理页及宿主连接。旧 CLI 数据库和待核对操作记录保留，不再连接或重发操作；MDBX、Wi-Fi、Windows Hello 及已导入项目的格式兼容保留。
+
+- 修复 CI 依赖审计失败：更新 ws、cross-spawn、minimatch 及其必要依赖；提交与源码匹配的构建标识，并在 Linux/Windows 耗时构建前只读校验。正式打包继续拒绝未提交源码。
+
+- 重整筛选和新建项目弹窗：官方 M3E Filter Chip、色调分组表单、圆形图标与局部形变反馈。修复快捷筛选按下时按钮组重排引起的弹窗跳动，保留键盘操作、减少动态效果及窄屏大字号适配。
+
+- 修复本地附件与项目列表并发冷读取时，已解锁密码库偶发误报“已锁定”的问题：附件读取进入统一密码库操作队列，避免两次解密互相作废。保留锁定、到期和会话失效检查，新增真实 IndexedDB 旧库迁移、并发附件下载和冷启动回归。
+
+- 修复管理页已有解锁会话、但首次读取项目失败时误显示空库的问题：完整读取成功后才进入列表，失败明确提示并可重试。后台版本握手和状态读取增加单次 15 秒等待上限；超时不重发解锁或写入，不重置密码库。新增带库升级、迁移中断与迟到响应回归。
+
+- 更新管理页、设置、详情、生成器和 Popup 的 Material 3 Expressive 外观：统一圆形图标底形，采用分层色彩、分组列表、原生按钮组和形变加载指示。悬停与聚焦保持圆形；支持减少动态效果、窄屏和大字号，锁定立即清除敏感内容。Nothing 保持单色与红色点缀。
+
+- 修复再次体验发现的状态提示：选择统一备份后只显示恢复流程，可取消并清除文件、密码和预览；缺少导出认证时说明如何配置，不再误提示将调用 Windows Hello。Wi-Fi 的配对完成不再显示为数据同步完成。
+
+- 备份设置突出“备份全部数据与恢复”，旧格式恢复和本机恢复副本收进次级入口；Monica ZIP 明确标为项目交换文件。恢复后可直接进入密码库，本地库恢复不再误提示外部连接已停用；保留实际备份范围和恢复确认。
+- Wi-Fi 设置按安装检测、设备配对、同步接收分步说明，检测真实调用通信组件，断开后清除成功状态。仍需手动安装组件并保持页面打开。删除说明可在回收站恢复，兼容数据归入高级入口，解锁失败提供输入检查和备份恢复指引。
+
+- 登录密码、Wi-Fi 密码和项目内密码增加就近生成入口，可调整长度、重新生成并明确使用；取消保留原值，不经剪贴板。图标设置按需展开并适配窄屏大字，缺少名称时聚焦对应字段。
+
+- 编辑登录项、笔记/钱包和 API 令牌时，关闭前确认未保存的修改；可继续编辑或明确放弃，锁定仍清除草稿。Passkey 分类使用专属网站创建说明与密码源入口，避免误开普通密码表单。
+
+- Code 128 条码改用上游按需 SVG 编码入口，保留字体、外观和输入限制，移除未使用格式及 Canvas 的打包成本。离线 Wi-Fi 助手、MDBX 引擎、许可证和全部语言保留；不宣称全部操作都变快。
+
+- Passkey 在扩展更新或重载后识别旧页面失联，提示保存网页内容后手动刷新；不自动重放请求。增加提交结果待确认、凭据已注册、锁定及来源不可用的操作建议，并解释网站拒绝时的重新注册路径。
+
+- 新增统一加密备份向导：逐来源收集扩展状态、可读恢复副本与完整 MDBX/KDBX，明确缺失和外部内容范围，最多 256 MiB。独立恢复校验全部文件，只向空配置恢复扩展状态并停用旧连接；有保留操作记录时要求回原环境核对。MDBX 可接入独立副本，中断重试复用原操作，避免重复创建。原生库仍需原解锁凭据，Wi-Fi 传输暂存和硬件密钥不包含。
+
+- MDBX 条目冲突支持主动授权读取双方内容，逐项显示，默认隐藏所有值；支持的普通条目可按字段合并或保留为独立两份。确认保存时重新核对版本，过期选择不会覆盖后续修改，重复提交不会重复创建。附件、关联、Passkey、删除状态和未知结构继续限制拆分处理；锁定或关闭比较会清除显示内容。
+
+- 浏览器 MDBX 启动改为按需加载库文件，普通元数据操作不读取附件；损坏的闭库或附件块不再阻止健康库启动和保存。锁库释放已加载文件缓冲，无变化请求跳过目录扫描，保留原目录格式、完整校验和严格事务。大附件合成负载明显改善，小库性能未统一提升；详见大库验证记录。
+
+- 修复 Wi-Fi 安装组件可能携带旧版 MDBX 助手的问题：按已验证 Release 的源码/二进制记录选择产物，并检查原操作恢复能力；拒绝无来源记录、过期或带测试钩子的组件。
+
+- MDBX 未完成操作新增逐来源只读核对和确认停止；停止决定先严格持久保存，重启只能核对或重试停止，已提交部分和完整草稿保留。旧版拒读停止日志，未知来源不会触发原复合删除。扩展恢复状态与原生块统一检查 strict 事务，异常或不支持时保留原数据。
+
+- MDBX 普通编辑和 Passkey 新建现在等待原生持久提交及本机投影完成；云同步不阻塞本机保存。中断保留原操作和凭据，重试不重复创建；旧待写队列沿用原身份恢复。原生修订冲突保留完整加密草稿，重新审阅后再编辑，草稿页禁止生成验证码及读取当前附件，已审阅草稿可明确确认删除。保留旧后端归属、磁盘格式与 KDF；待恢复记录存在时拒绝旧扩展写入。
+- MDBX 恢复时，已确认结果对应的项目若被另一写入方永久清除，保留原草稿并进入审阅。若其他来源结果仍未知，持久停止剩余操作，重启或项目重新出现也不自动执行旧删除；提示保留原库和加密备份供核对，这类多来源未知结果目前不能自动解除。
+
+- 修复浏览器 JSON WebAuthn 参数解析补入 `credProps:false` 后，Passkey 登录被误判为不支持的问题。只忽略已知的关闭状态；未知或启用的不支持扩展仍交给浏览器原生认证器。
+- 首次使用增加「通过 Wi-Fi 导入」：先沿用本机保护设置，再进入仅接收的 Nearby 配对；显示助手安装指引、稍后处理和文件导入入口。接收预览须明确确认，锁定、取消和内容变化使旧确认失效；保留已创建库与持久接收数据。Wi-Fi 仍需要本机助手。取消或重启后切换同步方向也需重新确认旧暂存，空接收不再弹出零条确认；接收恢复依赖持久应用回执。未完成接收期间旧扩展拒绝打开新状态，便携备份不包含传输暂存。
 
 - 减少大库同步时的重复复制和比较。Bitwarden 增量同步只复制合并所需的本地数据。KeePass 按需建立字段引用索引，内容指纹完全一致时跳过重复解析指纹。原有 Bitwarden 账号和 KDBX 文件可继续使用。
 
@@ -10,7 +103,7 @@
 
 - 本地加载 `dist` 时，标准构建先在临时目录编译和验证，成功后逐文件更新并最后替换清单；构建失败保留旧包，替换失败尝试回滚，避免构建先清空已加载目录的风险。尚未证明这能覆盖浏览器移除扩展注册的所有原因。
 
-- 设置页版本号旁显示内部代号“Sengoku Nadeko”（千石抚子），检查更新入口和版本详情保持一致。
+- 设置页版本号旁的内部代号更新为“Hanekawa Tsubasa”（羽川翼），检查更新入口和版本详情保持一致。
 
 - 将首次使用的“创建密码库 / 打开已有的密码库 / 恢复插件备份”移至独立入口页，选择后才显示对应表单；日常解锁不显示这些入口。返回会清空已输入的密码，创建、导入或恢复期间暂时禁用返回。
 
@@ -29,13 +122,106 @@
 
 ## English
 
+- Unreleased: Read images in the Wi-Fi and barcode editors, and preview password verification codes before saving without changing the HOTP counter.
+
+- Unreleased: Configure an inline authenticator when creating or editing a password, or within an individual credential group. Set it up manually, paste a link, or import a QR image and save it with the password.
+
+- Unreleased: Filter and settings chips use a rounded keyboard focus ring instead of a duplicate square outline. Selected chips retain their fill and check mark.
+- Unreleased: Use filled controls and tonal groups for filters, forms, password sources and management dialogs. Remove repeated outlines and explanatory copy, while keeping the right-side sheets, visible keyboard focus and confirmations for consequential actions.
+- Unreleased: Refine toolbar popup surfaces and action hierarchy. Remove decorative outlines from site context, the unlock area, and footer actions while keeping keyboard focus visible.
+- Unreleased: File export prompts for a format and offers Monica JSON when needed. Secure Send can connect Bitwarden or Vaultwarden in place. Protection changes open on demand, and encrypted backup has separate create and restore actions. Improve large text in narrow navigation, editors and toolbar unlock, and shorten KeePass, Bitwarden and MDBX dialog copy.
+- Unreleased: Refine manager navigation, search and actions, headings, and result groups. Vault lists use Material tonal surfaces to distinguish rows and selection. Trim repeated explanations in lists, settings, and the toolbar, and move update identifiers to Version details.
+- Unreleased: Vault creation forms and item details slide in from the right on desktop. Narrow windows keep full-screen forms, and motion follows the system preference.
+- Unreleased: Wi-Fi Sync uses a Material 3 Expressive device list and connected pairing buttons. QR codes, the pairing link field and sync settings open on demand. Component setup, transfer status and receive confirmations remain available.
+- Unreleased: Update the Material 3 Expressive components to 2.14.1. Preserve existing palettes, accessible list labels and focus in item details.
+- Unreleased: Wi-Fi Sync puts QR and link pairing first. Creation and detail sheets share a visual treatment, with source and timestamps available on demand.
+- Unreleased: Center smaller icons in the manager, toolbar popup, and autofill picker.
+- Unreleased: Update Google Material Symbols to 0.50.0 and preserve the existing icon set and selected icon states.
+
+- Unreleased: Bitwarden connection actions are reachable by scrolling in narrow windows with large text. Tab reaches the Bitwarden and KeePass dialog footers. Tighten the locked toolbar layout and unlock copy, and improve settings disclosures, narrow Steam details and SSH results.
+
+- Bitwarden sync retains unacknowledged mutations and durable receipts when remote records cannot be decrypted, lack organization keys or use unsupported types. Retries resume when readable; committed receipts blocked by readback also remain pending. Valid fallback profile IDs are cached in the encrypted vault and survive missing or invalid sync IDs. See [verification](../verification/bitwarden-partial-sync-recovery.md).
+
+- Unreleased: retain failed and unknown Bitwarden creates through repeat sync and restart. Accepting deletion requires remote-deletion evidence for the current item identity and no unconfirmed create intent. New transfer plans generate target-key URI checksums before hashing and persistence, preserving URI bytes, order and matching rules. Previously attempted plans remain unchanged. See the [verification record](../verification/bitwarden-conflict-uri-followup.md).
+
+- Include the Firefox XPI and checksum in future releases. Preview verifies the Firefox artifact against the same build before publishing; missing or mismatched packages block the update. Current XPIs are explicitly unsigned for temporary loading; normal permanent installation still requires Mozilla signing.
+
+- Keep editor save actions visible with long translated item types at narrow widths and enlarged text. Type controls retain full-name tooltips, and list actions provide at least a 44px target. Browser regressions follow the current more-actions, notes editing and database-details flows.
+
+- Add opt-in PRF for new passkeys, preserve PRF on existing credentials, and require encryption for files containing PRF. Android backups that omit the default ES256 algorithm retain usable passkeys.
+
+- Support Android 333 imported Passkey PRF, credBlob and largeBlob material: preserve complete keys, evaluate PRF after user verification, sign credBlob and read largeBlob. Protect response receipts with the current unlock session. Reject unsupported Bitwarden/nearby transfers instead of dropping material.
+
+- Compact Passkey binding metadata and structured detail fields: show site/account summaries first, reveal fields on expansion and remask secrets on collapse. Copy and visibility actions use labelled formal icons. Recovery copies use compact rows and consistent password fields, retaining protected copies, cancellation and deletion confirmation.
+
+- Reworked secondary pages and dialogs with clearer groups and actions across settings, password sources, backup/recovery, history and content editing. Formal icons and scalable text remain consistent. The account chooser now fits small result sets and keeps fill actions near the list, preserving destination/frame warnings, optional site association and lock protection.
+
+- Redesign icons in the password editor, storage selector and add-content picker with consistent visual weight and clearer distinctions between passwords, API keys, tokens and verification. Preserve theme support, narrow windows, large text and existing editing actions.
+
+- Added an inline “Choose another account” window with searchable, paginated access to all logins for explicit filling when no site recommendation exists. Optional website association is off by default and appends only the origin. Navigation, locking, cancellation and expiry invalidate the original target; ordinary matching and locked-autofill grants remain unchanged.
+
+- Reorganize manager navigation and contextual tools, with removable active filters and compact item rows. Editing, copying, attachments, history and recovery are available through context/More menus, with keyboard, touch and selection support. Fix focus return after editing, menus dismissed by unchanged refreshes after unlock, and late password reads crossing a lock cycle. Preserve narrow-screen Passkey status, verification codes and protection indicators. Fix stretched backup-entry icons; use consistent icons without emoji placeholders.
+
+- Simplify settings, the generator, password sources, and wallet editing. Guides and advanced options open on demand; MDBX management separates connection settings, data, history, and diagnostics. Wallet artwork uses a compact entry that opens the preview, image, and display controls while retaining existing settings and attachments.
+
+- Reorganize creation around the desktop editor: compact destination, header type and favorite actions, connected credential fields, and optional content added on demand. Existing content remains visible when editing. Database selection uses a separate M3E menu without moving the form; API token and shared editors use the same simpler hierarchy.
+
+- Redesigned the toolbar autofill popup with a compact brand and lock status, deduplicated site context, circular icons, M3E grouped lists and footer actions. Unlock and Passkey details expand on demand; Windows Hello still opens the manager. The new password reveal control resets when cleared or successfully unlocked, with narrow-window, large-text and reduced-motion support.
+
+- Refine the create picker and item editors with circular icons, grouped cards, paired fields and supplemental sections. Preserve field values, save and discard behavior, and support narrow viewports and enlarged text.
+- Align backup, recovery copies, runtime diagnostics and provider cards, and reduce excessive empty space in autofill exclusions.
+- Keep file-transfer settings usable when a vault contains metadata-only Passkeys. Unsupported export formats show a compatibility message; Monica JSON and file import remain available.
+
+- Simplify always-visible copy in Unlock and protection, with Material 3 Expressive controls for automatic locking, clipboard cleanup and Windows Hello. Detailed guidance is available on demand; existing validation and confirmation flows remain in place.
+
+- Remove the CLI integration toggle, manager page and native connection. Existing CLI databases and pending-operation metadata remain intact without connecting or replaying requests; MDBX, Wi-Fi, Windows Hello and imported item compatibility remain available.
+
+- Fix CI dependency audits by updating ws, cross-spawn, minimatch and its required dependency. Commit the matching source build identity and check it without rewriting files before expensive Linux/Windows builds; trusted packaging still rejects uncommitted source.
+
+- Refine vault filters and item editors with official M3E Filter Chips, tonal form groups, circular icons and local shape feedback. Fix quick-filter presses reflowing the button group and shifting the dialog; preserve keyboard controls, reduced motion and narrow layouts with large text.
+
+- Fix concurrent cold local-attachment and item-list reads incorrectly reporting an unlocked vault as locked. Attachment preparation now uses the vault operation queue so concurrent decryptions cannot invalidate each other. Lock, expiry and session-invalidation checks remain enforced, with real IndexedDB migration, concurrent attachment download and cold-restart regressions.
+
+- Fix the manager showing an empty vault when an existing unlocked session's initial item read fails. The list opens only after successful reads; failures offer an explicit retry. Runtime compatibility and status reads have a 15-second per-attempt deadline without replaying unlocks/writes or resetting storage. Add populated-vault upgrade, interrupted migration and late-response regressions.
+
+- Refresh the manager, settings, details, generator and Popup with Material 3 Expressive tonal surfaces, grouped lists, native button groups and morphing loading indicators. Icon backplates remain circular on hover and focus. Reduced motion, narrow windows and large text remain supported; locking removes sensitive content immediately. Nothing keeps neutral tones with red accents.
+
+- Correct follow-up usability issues: selecting a unified backup shows only the restore flow, with cancellation clearing the file, passwords and preview. Unavailable export authentication explains the required setup instead of promising Windows Hello. Completing Wi-Fi pairing no longer claims that vault data has synchronized.
+
+- Backup settings now prioritize “Back up all data and restore”, with legacy formats and local recovery copies under a secondary entry. Monica ZIP is clearly described as an item exchange format. Restoring offers a direct path into the vault and only mentions disabled external connections when applicable; backup scope and confirmation remain explicit.
+- Wi-Fi settings explain installation and detection, pairing, and synchronization in separate steps. Detection contacts the helper and clears its success state on disconnect. Manual helper installation and keeping the page open are still required. Deletion explains trash recovery, compatibility data moves under advanced details, and unlock errors offer input checks and backup recovery guidance.
+
+- Generate login, Wi-Fi and grouped passwords directly beside their fields, adjust length and apply explicitly without the clipboard. Cancelling keeps the previous value. Icon settings open on demand and wrap at large text sizes; missing names receive focus.
+
+- Login, note/wallet and API token editors confirm dismissal of unsaved changes; users can keep editing or discard, while locking still clears drafts. The Passkey category now explains website creation and links to password sources instead of opening a password form.
+
+- Code 128 uses the upstream named SVG encoder, preserving fonts, output and input limits while omitting unused barcode formats and Canvas code from the bundle. Offline Wi-Fi helper, MDBX engine, licenses and all languages remain available; this is not a claim that every operation is faster.
+
+- Passkey detects stale pages after extension updates or reloads and asks users to save page content before refreshing; requests are never replayed automatically. Added guidance for unconfirmed saves, excluded credentials, locked vaults and unavailable sources, plus website re-registration guidance.
+
+- Added a unified encrypted backup wizard with per-source coverage for extension state, readable checkpoints and complete MDBX/KDBX files, bounded to 256 MiB. Independent restoration verifies every file, restores extension state only into an empty profile and disables old connections. Retained operation records require original-environment review. MDBX copies use durable import identities for interruption retries without duplicate creation. Original native unlock credentials are still required; Wi-Fi staging and hardware keys are excluded.
+
+- MDBX entry conflicts offer explicit two-version comparison with values hidden until individually revealed. Supported ordinary entries can merge selected fields or keep both as independent items. Saving rechecks the reviewed versions; stale decisions cannot overwrite later edits and exact retries do not create duplicates. Attachments, relations, Passkeys, deletion and unknown structures restrict splitting. Locking or closing the comparison clears displayed content.
+
+- Browser MDBX loads vault files on demand and skips attachments for ordinary metadata operations. Corrupt closed vaults or blob blocks no longer prevent healthy vaults from starting and saving. Locking releases loaded file buffers, and unchanged requests skip directory traversal while retaining the catalog format, full validation and strict transactions. Large-attachment fixtures improve; smaller workloads do not uniformly improve. See the storage verification report.
+
+- Wi-Fi setup now packages the verified Release Host selected by its source and binary record, and checks original-operation recovery support. Unbound, stale or test-hook executables are rejected so component installation cannot silently downgrade the MDBX helper.
+
+- Pending MDBX operations now offer per-source read-only checks and an explicit stop decision. Stop intent is strictly persisted before contacting sources; restart only queries or retries stopping. Committed work and complete drafts remain. Older readers reject stop journals, and unknown sources cannot resume the original compound deletion. Both extension recovery state and native blocks require strict transactions and retain original data on failure or unsupported browsers.
+
+- Ordinary MDBX edits and new Passkeys now wait for native durable commit and the local projection. Cloud sync does not block local saving. Interrupted work retains its original operation and credential; retries do not create duplicates. Legacy queued writes keep their identities. Revision conflicts retain the entire encrypted draft for review before a new edit. Drafts cannot generate OTP codes or read current attachments; reviewed drafts can be explicitly deleted after confirmation. Existing backends, disk format and KDF remain, with older extension writers fenced while recovery records exist.
+- During MDBX recovery, a confirmed outcome whose item was later permanently removed retains its draft for review. If other source outcomes remain unknown, remaining operations stay durably stopped; restarting or recreating the item cannot trigger an old deletion. Keep the original databases and encrypted backup for investigation. These mixed unknown outcomes cannot yet be resolved automatically.
+
+- Fix Passkey login interception when the browser WebAuthn JSON parser supplies inert `credProps:false`. Unknown or enabled unsupported extensions still use native browser authentication.
+- Add first-run Wi-Fi import: configure local protection, then pair in receive-only mode with native-helper guidance, file-import and later options. Incoming content requires explicit review; lock, cancellation or changed content invalidates consent while preserving the vault and durable received data. Wi-Fi still requires the native helper. Retained incoming content requires fresh confirmation after cancellation, restart or direction changes; empty receives finish without a zero-item review. Recovery uses durable application receipts. Older extensions reject unfinished receive state, and portable backups exclude transport staging.
+
 - Reduced copying and comparisons during large-vault syncs. Bitwarden incremental sync copies only the local data needed for merging. KeePass builds its field reference index on demand and skips re-parsing matching entry fingerprints. Existing Bitwarden accounts and KDBX files continue to work.
 
 - Clean Bitwarden revision checks avoid full-vault copies after validating the session, source and local state; automatic scheduling reads only account configuration and queue routing. Operation keys reuse non-exportable WebCrypto imports with MAC checks and the existing encryption/KDF. Supported browsers use native Base64 with a legacy fallback. Failed sync adoption invalidates the remote baseline so retries cannot report an uncommitted revision as unchanged. Authenticated migration moves the local IndexedDB vault to encrypted records. Changed rows and sync receipts commit atomically, with the same unlock credentials and portable backup format.
 
 - Standard local builds now compile and validate in staging before replacing files in `dist`, publishing the manifest last. Failed compilation preserves the previous build and replacement failures attempt rollback, avoiding the empty-directory window. This does not establish the cause of every browser installation disappearing.
 
-- Settings now show the internal codename “Sengoku Nadeko” beside the version, consistently in the update entry and version details.
+- Settings now show the updated internal codename “Hanekawa Tsubasa” beside the version, consistently in the update entry and version details.
 
 - Moved first-run Create vault, Open existing vault and Restore plugin backup choices to a separate entry page. Each choice opens its own form, while daily unlock omits these entries. Going back clears entered passwords and is unavailable while creating, importing or restoring a vault.
 

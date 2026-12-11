@@ -6,11 +6,13 @@ import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
 import type { ProviderAccount } from "../core/model";
 import { vaultClient } from "../runtime/client";
 import type { BitwardenSendDetail, BitwardenSendFileUploadInput, BitwardenSendSummary } from "../runtime/messages";
+import M3eIconBadge from "./M3eIconBadge.vue";
 
 const props = defineProps<{
   providers: ProviderAccount[];
   query?: string;
 }>();
+const emit = defineEmits<{ connect: [] }>();
 
 type EditorMode = "create-text" | "create-file" | "edit";
 
@@ -61,9 +63,6 @@ const filteredSends = computed(() => {
 });
 const editingExisting = computed(() => editorMode.value === "edit" ? selectedSend.value : undefined);
 const editorTitle = computed(() => editorMode.value === "edit" ? tr('编辑安全发送') : editorMode.value === "create-file" ? tr('新建文件发送') : tr('新建文本发送'));
-const editorDescription = computed(() => editorMode.value === "edit"
-  ? tr('只更新可表达的字段；未知远端字段和文件内容保持原样。')
-  : tr('内容在后台使用独立 Send 密钥加密后上传，页面不会接触 Bitwarden Vault key。'));
 const uploadPercent = computed(() => selectedFile.value?.size ? Math.min(100, Math.round(uploadProgress.value / selectedFile.value.size * 100)) : uploadProgress.value ? 100 : 0);
 const minimumDate = computed(() => toLocalDateTime(new Date(Date.now() + 2 * 60_000)));
 const maximumDeletionDate = computed(() => toLocalDateTime(new Date(Date.now() + 31 * 24 * 60 * 60_000)));
@@ -466,8 +465,8 @@ function messageOf(cause: unknown): string {
 </script>
 
 <template>
-  <section class="send-panel" aria-labelledby="bitwarden-send-heading">
-    <div class="send-toolbar">
+  <section class="send-panel" :aria-label="tr('安全发送')">
+    <div v-if="bitwardenProviders.length" class="send-toolbar">
       <m3e-form-field v-field-label variant="filled" hide-required-marker class="provider-select">
         <label slot="label">{{ tr('Bitwarden 密码源') }}</label>
         <component :is="materialSelectTag" @input="selectedProviderId = ($event.target as HTMLElement &amp; { value: string }).value"  :disabled="!bitwardenProviders.length || loading || mutationBusy">
@@ -485,15 +484,18 @@ function messageOf(cause: unknown): string {
     <div v-if="error" class="send-error" role="alert"><m3e-icon name="error"></m3e-icon><span>{{ error }}</span><m3e-button variant="text" type="button" @click="loadSends(true)">{{ tr('重试') }}</m3e-button></div>
 
     <div v-if="!bitwardenProviders.length" class="send-empty standalone">
-      <m3e-icon name="send"></m3e-icon>
-      <h2 id="bitwarden-send-heading">{{ tr('尚未连接 Bitwarden') }}</h2>
-      <p>{{ tr('安全发送使用 Bitwarden 或 Vaultwarden 的 Send API。请先在“密码源”中完成连接。') }}</p>
+      <M3eIconBadge tone="primary" size="64px" icon-size="30px" :animate-on-hover="false" aria-hidden="true">
+        <m3e-icon name="send"></m3e-icon>
+      </M3eIconBadge>
+      <h2>{{ tr('尚未连接 Bitwarden') }}</h2>
+      <p>{{ tr('连接 Bitwarden 或 Vaultwarden 后即可发送文本和文件。') }}</p>
+      <m3e-button variant="filled" type="button" @click="emit('connect')"><m3e-icon slot="icon" name="add" aria-hidden="true" />{{ tr('连接 Bitwarden') }}</m3e-button>
     </div>
 
     <div v-else class="send-workspace" :aria-busy="loading">
       <aside class="send-list-pane" :aria-label="tr('安全发送列表')">
         <header>
-          <div><h2 id="bitwarden-send-heading">{{ tr('安全发送') }}</h2><p>{{ tr('{0} / {1} 项', { 0: filteredSends.length, 1: total }) }}</p></div>
+          <div><h2 id="bitwarden-send-heading" class="send-list-count">{{ tr('{0} / {1} 项', { 0: filteredSends.length, 1: total }) }}</h2></div>
           <span v-if="selectedProvider" class="provider-origin">{{ selectedProvider.name }}</span>
         </header>
         <div v-if="loading && !sends.length" class="send-list-loading" role="status">{{ tr('正在读取并解密 Send 摘要…') }}</div>
@@ -515,7 +517,9 @@ function messageOf(cause: unknown): string {
           <m3e-button v-if="nextCursor" class="load-more" variant="text" :disabled="loadingMore" @click="loadSends(false)">{{ loadingMore ? tr('加载中…') : tr('加载更多') }}</m3e-button>
         </template>
         <div v-else class="send-empty compact">
-          <m3e-icon name="outbox"></m3e-icon>
+          <M3eIconBadge tone="secondary" size="52px" icon-size="24px" :animate-on-hover="false" aria-hidden="true">
+            <m3e-icon name="outbox"></m3e-icon>
+          </M3eIconBadge>
           <h3>{{ props.query ? tr('没有匹配的安全发送') : tr('还没有安全发送') }}</h3>
           <p>{{ props.query ? tr('换一个关键词试试。') : tr('新建文本或文件 Send 后，分享链接会显示在右侧详情。') }}</p>
         </div>
@@ -538,13 +542,13 @@ function messageOf(cause: unknown): string {
         </section>
 
         <section v-if="selectedSend.type === 'text'" class="detail-section" aria-labelledby="send-content-title">
-          <div class="section-heading"><div><h3 id="send-content-title">{{ tr('文本内容') }}</h3><p>{{ tr('仅在选择此项目后由后台解密。') }}</p></div></div>
+          <div class="section-heading"><div><h3 id="send-content-title">{{ tr('文本内容') }}</h3></div></div>
           <pre class="send-text-content">{{ selectedSend.textContent || tr('（空内容）') }}</pre>
         </section>
 
         <section v-else-if="selectedSend.type === 'file'" class="detail-section file-summary" aria-labelledby="send-file-title">
           <span class="file-icon"><m3e-icon name="draft"></m3e-icon></span>
-          <div><h3 id="send-file-title">{{ selectedSend.fileName || tr('未命名文件') }}</h3><p>{{ formatBytes(selectedSend.fileSizeBytes) }}</p><small>{{ tr('当前版本支持所有者上传与策略管理；文件内容下载仍由 Bitwarden 分享页完成。') }}</small></div>
+          <div><h3 id="send-file-title">{{ selectedSend.fileName || tr('未命名文件') }}</h3><p>{{ formatBytes(selectedSend.fileSizeBytes) }}</p><small>{{ tr('请从 Bitwarden 分享页下载文件。') }}</small></div>
         </section>
 
         <section v-if="selectedSend.notes" class="detail-section" aria-labelledby="send-notes-title"><h3 id="send-notes-title">{{ tr('备注') }}</h3><p class="send-notes">{{ selectedSend.notes }}</p></section>
@@ -563,32 +567,54 @@ function messageOf(cause: unknown): string {
         </footer>
       </article>
 
-      <div v-else class="send-empty detail-placeholder"><m3e-icon name="send"></m3e-icon><h2>{{ tr('选择一个安全发送') }}</h2><p>{{ tr('查看分享链接、加密内容和访问策略。') }}</p></div>
+      <div v-else class="send-empty detail-placeholder">
+        <M3eIconBadge tone="primary" size="56px" icon-size="26px" :animate-on-hover="false" aria-hidden="true">
+          <m3e-icon name="send"></m3e-icon>
+        </M3eIconBadge>
+        <h2>{{ tr('选择一个安全发送') }}</h2>
+        <p>{{ tr('查看分享链接、加密内容和访问策略。') }}</p>
+      </div>
     </div>
 
     <div v-if="editorOpen" class="send-modal-backdrop" role="presentation" @mousedown.self="closeEditor">
       <section ref="editorDialog" class="send-editor" role="dialog" aria-modal="true" aria-labelledby="send-editor-title">
-        <header><div><h2 id="send-editor-title">{{ editorTitle }}</h2><p>{{ editorDescription }}</p></div><m3e-icon-button data-dialog-close :aria-label="tr('关闭安全发送编辑器')" :disabled="mutationBusy" @click="closeEditor"><m3e-icon name="close"></m3e-icon></m3e-icon-button></header>
+        <header>
+          <div class="send-editor-heading">
+            <M3eIconBadge tone="primary" size="42px" icon-size="22px" :animate-on-hover="false" aria-hidden="true">
+              <m3e-icon :name="editorMode === 'create-file' ? 'upload_file' : 'send'" />
+            </M3eIconBadge>
+            <div><h2 id="send-editor-title">{{ editorTitle }}</h2></div>
+          </div>
+          <m3e-icon-button data-dialog-close :aria-label="tr('关闭安全发送编辑器')" :disabled="mutationBusy" @click="closeEditor"><m3e-icon name="close"></m3e-icon></m3e-icon-button>
+        </header>
         <form novalidate @submit.prevent="submitEditor">
           <m3e-form-field v-field-label variant="filled" hide-required-marker class="send-field"><label slot="label">{{ tr('标题 *') }}</label><input v-model="form.name" autofocus autocomplete="off" /></m3e-form-field>
 
           <label v-if="editorMode === 'create-file'" class="send-field field-wide"><span>{{ tr('文件 *') }}</span><span class="send-file-picker"><m3e-icon name="upload_file"></m3e-icon><span>{{ selectedFile ? `${selectedFile.name} · ${formatBytes(selectedFile.size)}` : tr('选择不超过 100 MiB 的文件') }}</span><input type="file" :aria-label="tr('选择安全发送文件')" @change="selectFile" /></span></label>
           <m3e-form-field v-field-label variant="filled" hide-required-marker v-else-if="editorMode === 'create-text' || editingExisting?.type === 'text'" class="send-field field-wide"><label slot="label">{{ tr('文本内容 *') }}</label><textarea v-model="form.text" rows="7"></textarea></m3e-form-field>
 
-          <m3e-form-field v-field-label variant="filled" hide-required-marker class="send-field field-wide"><label slot="label">{{ tr('备注') }}</label><textarea v-model="form.notes" rows="3"></textarea></m3e-form-field>
+          <m3e-expansion-panel class="send-policy-disclosure field-wide" :open.prop="editorMode === 'edit' || Boolean(form.notes || form.expirationDate || form.maxAccessCount || form.password || form.hideEmail || form.hiddenText || form.disabled)">
+            <span slot="header" class="send-policy-disclosure-header">
+              <m3e-icon name="tune" aria-hidden="true" />
+              <span>{{ tr('访问策略与更多选项') }}</span>
+            </span>
+            <div class="send-policy-disclosure-body">
+              <m3e-form-field v-field-label variant="filled" hide-required-marker class="send-field field-wide"><label slot="label">{{ tr('备注') }}</label><textarea v-model="form.notes" rows="3"></textarea></m3e-form-field>
 
-          <fieldset class="send-fieldset field-wide"><legend>{{ tr('访问策略') }}</legend>
-            <m3e-form-field v-field-label variant="filled" hide-required-marker class="send-field"><label slot="label">{{ tr('自动删除 *') }}</label><input v-model="form.deletionDate" type="datetime-local" :min="editorMode === 'edit' ? undefined : minimumDate" :max="maximumDeletionDate" /></m3e-form-field>
-            <m3e-form-field v-field-label variant="filled" hide-required-marker class="send-field"><label slot="label">{{ tr('提前到期') }}</label><input v-model="form.expirationDate" type="datetime-local" :min="editorMode === 'edit' ? undefined : minimumDate" :max="form.deletionDate || maximumDeletionDate" /></m3e-form-field>
-            <m3e-form-field v-field-label variant="filled" hide-required-marker class="send-field"><label slot="label">{{ tr('访问次数上限') }}</label><input v-model="form.maxAccessCount" type="number" min="1" step="1" inputmode="numeric" :placeholder="tr('不限制')" /></m3e-form-field>
-            <m3e-form-field v-field-label variant="filled" hide-required-marker class="send-field"><label slot="label">{{ editingExisting?.hasPassword ? tr('访问密码') : tr('访问密码（可选）') }}</label><span class="password-input"><input v-model="form.password" :type="revealPassword ? 'text' : 'password'" autocomplete="new-password" :disabled="Boolean(editingExisting?.hasPassword)" :placeholder="editingExisting?.hasPassword ? tr('已设置；请先在详情页移除') : ''" /><m3e-button variant="text" type="button" :disabled="Boolean(editingExisting?.hasPassword)" @click="revealPassword = !revealPassword">{{ revealPassword ? tr('隐藏') : tr('显示') }}</m3e-button></span></m3e-form-field>
-          </fieldset>
+              <fieldset class="send-fieldset field-wide"><legend>{{ tr('访问策略') }}</legend>
+                <m3e-form-field v-field-label variant="filled" hide-required-marker class="send-field"><label slot="label">{{ tr('自动删除 *') }}</label><input v-model="form.deletionDate" type="datetime-local" :min="editorMode === 'edit' ? undefined : minimumDate" :max="maximumDeletionDate" /></m3e-form-field>
+                <m3e-form-field v-field-label variant="filled" hide-required-marker class="send-field"><label slot="label">{{ tr('提前到期') }}</label><input v-model="form.expirationDate" type="datetime-local" :min="editorMode === 'edit' ? undefined : minimumDate" :max="form.deletionDate || maximumDeletionDate" /></m3e-form-field>
+                <m3e-form-field v-field-label variant="filled" hide-required-marker class="send-field"><label slot="label">{{ tr('访问次数上限') }}</label><input v-model="form.maxAccessCount" type="number" min="1" step="1" inputmode="numeric" :placeholder="tr('不限制')" /></m3e-form-field>
+                <m3e-form-field v-field-label variant="filled" hide-required-marker class="send-field"><label slot="label">{{ editingExisting?.hasPassword ? tr('访问密码') : tr('访问密码（可选）') }}</label><input v-model="form.password" :type="revealPassword ? 'text' : 'password'" autocomplete="new-password" :disabled="Boolean(editingExisting?.hasPassword)" :placeholder="editingExisting?.hasPassword ? tr('已设置；请先在详情页移除') : ''" /><m3e-icon-button slot="suffix" type="button" :aria-label="revealPassword ? tr('隐藏密码') : tr('显示密码')" :disabled="Boolean(editingExisting?.hasPassword)" @click="revealPassword = !revealPassword"><m3e-icon :name="revealPassword ? 'visibility_off' : 'visibility'" aria-hidden="true" /></m3e-icon-button></m3e-form-field>
+              </fieldset>
 
-          <fieldset class="send-options field-wide"><legend>{{ tr('显示与可用性') }}</legend>
-            <label v-choice-label><m3e-checkbox :checked.prop="form.hideEmail" @input="form.hideEmail = ($event.target as HTMLElement &amp; { checked: boolean }).checked"   /><span>{{ tr('向访问者隐藏所有者邮箱') }}</span></label>
-            <label v-choice-label v-if="editorMode !== 'create-file' && editingExisting?.type !== 'file'"><m3e-checkbox :checked.prop="form.hiddenText" @input="form.hiddenText = ($event.target as HTMLElement &amp; { checked: boolean }).checked"   /><span>{{ tr('访问页面默认隐藏文本') }}</span></label>
-            <label v-choice-label><m3e-checkbox :checked.prop="form.disabled" @input="form.disabled = ($event.target as HTMLElement &amp; { checked: boolean }).checked"   /><span>{{ tr('暂时停用分享链接') }}</span></label>
-          </fieldset>
+              <fieldset class="send-options field-wide"><legend>{{ tr('显示与可用性') }}</legend>
+                <label v-choice-label><m3e-checkbox :checked.prop="form.hideEmail" @input="form.hideEmail = ($event.target as HTMLElement &amp; { checked: boolean }).checked"   /><span>{{ tr('向访问者隐藏所有者邮箱') }}</span></label>
+                <label v-choice-label v-if="editorMode !== 'create-file' && editingExisting?.type !== 'file'"><m3e-checkbox :checked.prop="form.hiddenText" @input="form.hiddenText = ($event.target as HTMLElement &amp; { checked: boolean }).checked"   /><span>{{ tr('访问页面默认隐藏文本') }}</span></label>
+                <label v-choice-label><m3e-checkbox :checked.prop="form.disabled" @input="form.disabled = ($event.target as HTMLElement &amp; { checked: boolean }).checked"   /><span>{{ tr('暂时停用分享链接') }}</span></label>
+              </fieldset>
+            </div>
+          </m3e-expansion-panel>
 
           <div v-if="activeTransferId" class="upload-status field-wide" role="status" aria-live="polite"><div><strong>{{ tr('正在加密上传文件') }}</strong><span>{{ uploadPercent }}%</span></div><progress :value="uploadProgress" :max="selectedFile?.size || 1"></progress><m3e-button variant="text" type="button" @click="cancelUpload">{{ tr('取消上传') }}</m3e-button></div>
           <p v-if="editorError" class="editor-error field-wide" role="alert">{{ editorError }}</p>
@@ -622,8 +648,11 @@ function messageOf(cause: unknown): string {
 .send-toolbar {
   min-width: 0;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px 16px;
   flex-wrap: wrap;
+  padding: 12px 16px;
+  border-radius: 20px;
+  background: var(--md-sys-color-surface-container-low, var(--app-surface-2));
 }
 
 .toolbar-actions {
@@ -696,9 +725,9 @@ button:focus-visible,
 .send-error {
   min-height: 48px;
   gap: 10px;
-  border: 1px solid var(--md-sys-color-error, #ba1a1a);
-  border-radius: 8px;
-  padding: 8px 12px;
+  border: 0;
+  border-radius: 16px;
+  padding: 10px 14px;
   color: var(--md-sys-color-on-error-container, #410002);
   background: var(--md-sys-color-error-container, #ffdad6);
 }
@@ -728,30 +757,35 @@ button:focus-visible,
 
 .send-workspace {
   min-width: 0;
-  min-height: 560px;
+  min-height: 520px;
   display: grid;
-  grid-template-columns: minmax(260px, 336px) minmax(0, 1fr);
+  grid-template-columns: minmax(260px, 320px) minmax(0, 1fr);
   overflow: hidden;
-  border: 1px solid var(--md-sys-color-outline-variant, var(--app-outline));
-  border-radius: 8px;
-  background: var(--md-sys-color-surface-container, var(--app-surface));
+  border: 0;
+  border-radius: 24px;
+  background: var(--md-sys-color-surface-container-low, var(--app-surface));
 }
 
 .send-list-pane {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  border-right: 1px solid var(--md-sys-color-outline-variant, var(--app-outline));
+  background: var(--md-sys-color-surface-container-low);
 }
 
 .send-list-pane > header {
-  min-height: 76px;
+  min-height: 52px;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
-  border-bottom: 1px solid var(--md-sys-color-outline-variant, var(--app-outline));
-  padding: 16px;
+  padding: 12px 16px;
+}
+
+.send-list-count {
+  font-size: .84rem;
+  font-weight: 600;
+  color: var(--md-sys-color-on-surface-variant, var(--app-muted));
 }
 
 .send-list-pane h2,
@@ -778,10 +812,6 @@ button:focus-visible,
 .file-summary small,
 .send-list-copy small,
 .send-empty p,
-.send-editor header p {
-  color: var(--md-sys-color-on-surface-variant, var(--app-muted));
-  line-height: 1.5;
-}
 
 .send-list-pane header p,
 .provider-origin {
@@ -815,20 +845,20 @@ button:focus-visible,
   display: grid;
   place-items: center;
   flex: 0 0 auto;
-  border-radius: 8px;
+  border-radius: 999px;
   color: var(--md-sys-color-on-primary-container, var(--app-text));
   background: var(--md-sys-color-primary-container, var(--app-selected));
 }
 
 .send-type-icon {
-  width: 44px;
-  height: 44px;
+  width: 40px;
+  height: 40px;
 }
 
 .send-type-icon.large,
 .file-icon {
-  width: 48px;
-  height: 48px;
+  width: 44px;
+  height: 44px;
 }
 
 .send-type-icon m3e-icon,
@@ -914,14 +944,14 @@ button:focus-visible,
 }
 
 .compat-warning {
-  min-height: 48px;
+  min-height: 44px;
   display: grid;
   grid-template-columns: 20px minmax(0, 1fr);
   align-items: center;
   gap: 10px;
-  border: 1px solid var(--md-sys-color-outline-variant, var(--app-outline));
-  border-radius: 8px;
-  padding: 10px 12px;
+  border: 0;
+  border-radius: 16px;
+  padding: 10px 14px;
   color: var(--md-sys-color-on-secondary-container, var(--app-text));
   background: var(--md-sys-color-secondary-container, var(--app-selected));
 }
@@ -934,8 +964,7 @@ button:focus-visible,
   min-width: 0;
   display: grid;
   gap: 10px;
-  border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline));
-  padding-top: 20px;
+  padding-top: 16px;
 }
 
 .section-heading {
@@ -959,9 +988,9 @@ button:focus-visible,
   max-height: 320px;
   overflow: auto;
   margin: 0;
-  border-radius: 8px;
-  padding: 16px;
-  background: var(--md-sys-color-surface-container-highest, var(--app-surface-high));
+  border-radius: 16px;
+  padding: 14px 16px;
+  background: var(--md-sys-color-surface-container-high, var(--app-surface-high));
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font: inherit;
@@ -969,7 +998,7 @@ button:focus-visible,
 }
 
 .file-summary {
-  grid-template-columns: 48px minmax(0, 1fr);
+  grid-template-columns: 44px minmax(0, 1fr);
   align-items: center;
 }
 
@@ -983,25 +1012,16 @@ button:focus-visible,
   min-width: 0;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  overflow: hidden;
+  gap: 10px 16px;
   margin: 0;
-  border: 1px solid var(--md-sys-color-outline-variant, var(--app-outline));
-  border-radius: 8px;
+  padding-block: 14px 0;
 }
 
 .send-policy-grid > div {
   min-width: 0;
   display: grid;
-  gap: 4px;
-  padding: 12px 14px;
-}
-
-.send-policy-grid > div:nth-child(even) {
-  border-left: 1px solid var(--md-sys-color-outline-variant, var(--app-outline));
-}
-
-.send-policy-grid > div:nth-child(n + 3) {
-  border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline));
+  gap: 3px;
+  padding: 0;
 }
 
 .send-policy-grid dt {
@@ -1014,15 +1034,15 @@ button:focus-visible,
   margin: 0;
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
-  font-weight: 650;
+  font-weight: 600;
+  font-size: 0.875rem;
 }
 
 .detail-actions {
   min-width: 0;
   gap: 8px;
   flex-wrap: wrap;
-  border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline));
-  padding-top: 16px;
+  padding-top: 14px;
 }
 
 .danger-action {
@@ -1042,22 +1062,22 @@ button:focus-visible,
 }
 
 .send-empty.standalone {
-  min-height: 380px;
-  border: 1px solid var(--md-sys-color-outline-variant, var(--app-outline));
-  border-radius: 8px;
-  background: var(--md-sys-color-surface-container, var(--app-surface));
+  min-height: 320px;
+  border: 0;
+  border-radius: 24px;
+  background: var(--md-sys-color-surface-container-low, var(--app-surface));
 }
 
 .send-empty.compact {
-  min-height: 280px;
+  min-height: 260px;
 }
 
 .send-empty.detail-placeholder {
-  min-height: 420px;
+  min-height: 380px;
 }
 
 .send-empty > m3e-icon {
-  --m3e-icon-size: 24px;
+  --m3e-icon-size: 28px;
   color: var(--md-sys-color-primary, var(--app-primary));
 }
 
@@ -1069,16 +1089,17 @@ button:focus-visible,
   place-items: center;
   overflow: auto;
   padding: 24px;
-  background: rgb(0 0 0 / 52%);
+  background: rgb(8 20 15 / 40%);
 }
 
 .send-editor {
-  width: min(760px, 100%);
+  width: min(720px, 100%);
   max-height: calc(100dvh - 48px);
   overflow: auto;
-  border-radius: 16px;
+  border-radius: 28px;
   color: var(--md-sys-color-on-surface, var(--app-text));
   background: var(--md-sys-color-surface-container-high, var(--app-surface));
+  box-shadow: var(--app-elevation-dialog);
 }
 
 .send-editor > header {
@@ -1086,36 +1107,80 @@ button:focus-visible,
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
-  border-bottom: 1px solid var(--md-sys-color-outline-variant, var(--app-outline));
-  padding: 20px 24px;
+  padding: 18px 24px;
 }
+
+.send-editor-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.send-editor-heading > div {
+  min-width: 0;
+}
+
+.send-editor-heading h2 {
+  margin: 0;
+  font-size: 1.25rem;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+
 
 .send-editor > header > div {
   min-width: 0;
 }
 
-.send-editor header p {
-  margin-top: 4px;
-}
 
 .send-editor form {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-  padding: 24px;
+  gap: 14px;
+  padding: 20px 24px 24px;
 }
 
 .field-wide {
   grid-column: 1 / -1;
 }
 
+.send-policy-disclosure {
+  background: transparent;
+  --m3e-expansion-panel-container-color: transparent;
+  --m3e-expansion-panel-shape: 12px;
+  --m3e-expansion-panel-open-shape: 12px;
+  --m3e-expansion-panel-header-padding: 8px 4px;
+  --m3e-expansion-panel-content-padding: 8px 0 4px;
+}
+
+.send-policy-disclosure-header {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: .875rem;
+  font-weight: 500;
+  color: var(--md-sys-color-on-surface-variant, var(--app-muted));
+}
+
+.send-policy-disclosure-header m3e-icon {
+  --m3e-icon-size: 18px;
+  flex: 0 0 auto;
+}
+
+.send-policy-disclosure-body {
+  display: grid;
+  gap: 14px;
+}
+
 .send-fieldset,
 .send-options {
   min-width: 0;
   margin: 0;
-  border: 1px solid var(--md-sys-color-outline-variant, var(--app-outline));
-  border-radius: 8px;
-  padding: 16px;
+  border: 0;
+  border-radius: 0;
+  padding: 12px 0 0;
 }
 
 .send-fieldset {
@@ -1150,33 +1215,9 @@ button:focus-visible,
   accent-color: var(--md-sys-color-primary, var(--app-primary));
 }
 
-.password-input {
-  min-width: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-}
 
-.password-input input {
-  border-radius: 8px 0 0 8px;
-}
 
-.password-input button {
-  min-width: 64px;
-  min-height: 44px;
-  border: 1px solid var(--md-sys-color-outline, var(--app-outline));
-  border-left: 0;
-  border-radius: 0 8px 8px 0;
-  color: var(--md-sys-color-on-secondary-container, var(--app-text));
-  background: var(--md-sys-color-secondary-container, var(--app-selected));
-  cursor: pointer;
-  font: inherit;
-  font-weight: 650;
-}
 
-.password-input button:disabled {
-  cursor: not-allowed;
-  opacity: 0.45;
-}
 
 .send-file-picker {
   min-width: 0;
@@ -1184,7 +1225,7 @@ button:focus-visible,
   display: flex;
   align-items: center;
   gap: 10px;
-  border-radius: 8px;
+  border-radius: 18px;
   padding: 0 14px;
   color: var(--md-sys-color-on-secondary-container, var(--app-text));
   background: var(--md-sys-color-secondary-container, var(--app-selected));
@@ -1238,7 +1279,6 @@ button:focus-visible,
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-  border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline));
   padding-top: 16px;
 }
 
@@ -1250,8 +1290,6 @@ button:focus-visible,
   .send-list-pane {
     max-height: 360px;
     overflow: auto;
-    border-right: 0;
-    border-bottom: 1px solid var(--md-sys-color-outline-variant, var(--app-outline));
   }
 }
 
@@ -1302,7 +1340,6 @@ button:focus-visible,
   }
 
   .send-policy-grid > div + div {
-    border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline));
   }
 
   .danger-action {

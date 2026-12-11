@@ -46,6 +46,7 @@ test('production browser MDBX engine durably commits blocks, keys and attachment
   try {
     let page = await launch();
     evidence.filesystem = await call(page, 'a', 'fs-suite');
+    evidence.lazyStorage = await call(page, 'a', 'lazy-storage-suite');
     evidence.lifecycle = await call(page, 'a', 'lifecycle-suite');
     const db = `synthetic-engine-${randomUUID()}`;
     await call(page, 'a', 'open', { name: db });
@@ -115,6 +116,59 @@ test('production browser MDBX engine durably commits blocks, keys and attachment
     await expect(rpc(page, 'host.hello')).rejects.toThrow('closed');
     await restartWorker(page); await call(page, 'a', 'open', { name: db }); await verify(page);
     evidence.abortRollback = true;
+    // Exercise the new stable local intent against the actual WASM engine and
+    // strict IDB boundary, including termination on both sides of the commit.
+    const localInput = async () => {
+      const cap = await rpc(page, 'object.localCapabilities', { vaultHandle: ref.vaultHandle });
+      const writeRevision = await rpc(page, 'vault.writeRevision', { vaultHandle: ref.vaultHandle });
+      const id = randomUUID();
+      return { vaultHandle: ref.vaultHandle, localEpoch: cap.localEpoch, writeRevision, operationScope: sha(id), mutations: [{ kind: 'upsert',
+        logicalObjectId: `synthetic:${id}`, collectionId: ref.collectionId, objectTypeId: 'login', title: `Local ${id}`, payloadJson: JSON.stringify({ monica_entry_id: `synthetic:${id}`, password_plain: 'synthetic-stable-secret' }) }] };
+    };
+    for (const fault of ['abort', 'before', 'after']) {
+      const input = await localInput();
+      if (fault === 'abort') {
+        await call(page, 'a', 'abort');
+        await expect(rpc(page, 'object.localBatch', input)).rejects.toThrow('commit-failed');
+      } else {
+        await page.evaluate(() => { (window as unknown as { probe: Harness }).probe.events = []; });
+        await call(page, 'a', 'hold', fault);
+        const pending = rpc(page, 'object.localBatch', input).catch(e => String(e));
+        await page.waitForFunction(fault => (window as unknown as { probe: Harness }).probe.events.includes(`a:held-${fault}`), fault);
+        await restartWorker(page); await pending;
+      }
+      if (fault === 'abort') await restartWorker(page);
+      await call(page, 'a', 'open', { name: db }); await verify(page);
+      const recovered = await rpc(page, 'object.localBatch', input);
+      const replay = await rpc(page, 'object.localBatch', input);
+      expect(recovered.outcome).toBe('committed');
+      expect(replay.operationId).toBe(recovered.operationId); expect(replay.result.commitId).toBe(recovered.result.commitId);
+      const record = await rpc(page, 'object.reveal', { vaultHandle: ref.vaultHandle, objectId: recovered.result.items[0].objectId });
+      expect(record.payloadJson).toContain('synthetic-stable-secret');
+    }
+    evidence.localIntentAbortBeforeAfterDurabilityRecoveredOnce = true;
+    // Queries must not create receipts or advance IDB, nor leave dirty MEMFS
+    // state that makes the next ordinary save or cold reopen unsafe.
+    const inspected = await localInput();
+    const unknownHead = await call(page, 'a', 'head'), unknownStats = await call(page, 'a', 'stats');
+    expect((await rpc(page, 'object.localQuery', inspected)).outcome).toBe('unrecorded');
+    expect((await rpc(page, 'object.localStop', inspected)).outcome).toBe('unrecorded');
+    expect(await call(page, 'a', 'head')).toEqual(unknownHead);
+    expect(await call(page, 'a', 'stats')).toEqual(unknownStats);
+    const inspectedCommit = await rpc(page, 'object.localBatch', inspected);
+    const queryHead = await call(page, 'a', 'head'), queryStats = await call(page, 'a', 'stats');
+    for (let i = 0; i < 3; i++) {
+      const result = await rpc(page, 'object.localQuery', inspected);
+      expect(result.operationId).toBe(inspectedCommit.operationId); expect(result.result.commitId).toBe(inspectedCommit.result.commitId);
+      await rpc(page, 'object.reveal', { vaultHandle: ref.vaultHandle, objectId: result.result.items[0].objectId });
+    }
+    expect(await call(page, 'a', 'head')).toEqual(queryHead);
+    expect(await call(page, 'a', 'stats')).toEqual(queryStats);
+    const afterQuery = await localInput(), afterQueryCommit = await rpc(page, 'object.localBatch', afterQuery);
+    await restartWorker(page); await call(page, 'a', 'open', { name: db }); await verify(page);
+    expect((await rpc(page, 'object.localQuery', inspected)).result.commitId).toBe(inspectedCommit.result.commitId);
+    expect((await rpc(page, 'object.reveal', { vaultHandle: ref.vaultHandle, objectId: afterQueryCommit.result.items[0].objectId })).payloadJson).toContain('synthetic-stable-secret');
+    evidence.readOnlyRecoveryQuery = { repeated: 3, unknownNotRejected: true, noIdbCommits: true, continuedSaveAndRestart: true };
     // A committed response can be lost. Worker restart must expose the committed
     // generation; the adapter must not replay the write itself.
     await call(page, 'a', 'hold', 'after');
@@ -156,7 +210,7 @@ test('production browser MDBX engine durably commits blocks, keys and attachment
     // Use the reproducible production helper instead of an untracked probe EXE.
     // Its isolated process opens the actual browser backup and returns a native
     // edit with the original object IDs, precise JSON numbers and key intact.
-    const nativeExe = path.resolve('native/mdbx2-host/target/debug/monica-mdbx2-host.exe');
+    const nativeExe = path.resolve(process.env.MONICA_E2E_NATIVE_HOST_EXECUTABLE || 'native/mdbx2-host/target/debug/monica-mdbx2-host.exe');
     const native = new Mdbx2NativeClient(new ProcessNativeRuntime(nativeExe, path.join(nativeDir, 'host-data')));
     let roundtrip: Buffer;
     try {

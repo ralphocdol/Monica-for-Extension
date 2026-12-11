@@ -6,6 +6,7 @@ import { computed, nextTick, onMounted, ref } from "vue";
 import type { ProviderAccount, VaultItem } from "../core/model";
 import type { BitwardenFolderMutationResult, BitwardenFolderSummary } from "../providers/bitwarden/bitwarden-folders";
 import { vaultClient } from "../runtime/client";
+import M3eIconBadge from "./M3eIconBadge.vue";
 
 const props = defineProps<{ provider: ProviderAccount; items: VaultItem[] }>();
 const emit = defineEmits<{
@@ -202,15 +203,18 @@ function errorMessage(cause: unknown): string {
 <template>
   <div class="modal-backdrop bitwarden-folders-backdrop" role="presentation" @mousedown.self="closeDialog">
     <section ref="dialogRoot" class="editor-dialog bitwarden-folders-dialog" role="dialog" aria-modal="true" aria-labelledby="bitwarden-folders-title">
-      <header>
-        <div>
-          <h2 id="bitwarden-folders-title">{{ tr('Bitwarden 文件夹 · {0}', { 0: provider.name }) }}</h2>
-          <p>{{ tr('名称按 Bitwarden 用户密钥加密；组织项目不放入个人文件夹，Collection 会在后续权限界面中管理。') }}</p>
+      <header class="bw-dialog-header">
+        <div class="bw-dialog-heading">
+          <M3eIconBadge tone="primary" size="44px" icon-size="22px" :animate-on-hover="false" aria-hidden="true">
+            <m3e-icon name="folder_managed" />
+          </M3eIconBadge>
+          <div class="bw-dialog-title-copy">
+            <h2 id="bitwarden-folders-title">{{ tr('Bitwarden 文件夹 · {0}', { 0: provider.name }) }}</h2>
+            <p>{{ tr('个人文件夹不包含组织项目。') }}</p>
+          </div>
         </div>
         <m3e-icon-button data-dialog-close :aria-label="tr('关闭 Bitwarden 文件夹管理')" :disabled="interactionLocked" @click="closeDialog"><m3e-icon name="close"></m3e-icon></m3e-icon-button>
       </header>
-
-      <div class="bitwarden-folders-boundary"><m3e-icon name="encrypted"></m3e-icon><span>{{ tr('仅管理页可以读取文件夹名称和项目路由；Popup、内容脚本和网页无法调用这些接口。') }}</span></div>
 
       <div class="bitwarden-folders-toolbar">
         <m3e-form-field v-field-label variant="filled" hide-required-marker><label slot="label">{{ tr('搜索 Bitwarden 文件夹') }}</label><m3e-icon slot="prefix" name="search"></m3e-icon><input v-model="search" type="search" autocomplete="off" :placeholder="tr('搜索文件夹')" /></m3e-form-field>
@@ -263,44 +267,43 @@ function errorMessage(cause: unknown): string {
 </template>
 
 <style scoped>
-.bitwarden-folders-dialog { width: min(100%, 780px); overflow-x: hidden; }
+.bitwarden-folders-dialog { width: min(100%, 780px); overflow-x: hidden; border-radius: 28px; }
 .bitwarden-folders-dialog :deep(m3e-icon) { --m3e-icon-size: 20px; }
 .bitwarden-folders-dialog :deep(m3e-icon-button) { --m3e-icon-button-icon-size: 20px; }
 .bitwarden-folders-dialog :deep(m3e-button) { --m3e-button-icon-size: 20px; min-height: 44px; }
 .bitwarden-folders-dialog > header, .bitwarden-folders-dialog > header > div { min-width: 0; overflow-x: clip; }
-.bitwarden-folders-boundary, .bitwarden-folders-error, .bitwarden-folder-warning { min-height: 48px; border-radius: 8px; display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; gap: 10px; padding: 10px 12px; margin-bottom: 12px; line-height: 1.5; }
-.bitwarden-folders-boundary { color: var(--md-sys-color-on-secondary-container, var(--app-text)); background: var(--md-sys-color-secondary-container, var(--app-selected)); }
-.bitwarden-folders-error, .bitwarden-folder-warning { color: var(--md-sys-color-on-error-container, var(--app-text)); background: var(--md-sys-color-error-container, var(--app-surface-high)); }
-.bitwarden-folders-error { border: 1px solid var(--md-sys-color-error, var(--app-primary)); }
+.bw-dialog-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.bw-dialog-heading { display: flex; align-items: flex-start; gap: 14px; min-width: 0; flex: 1 1 auto; }
+.bw-dialog-title-copy { min-width: 0; }
+.bw-dialog-title-copy h2 { margin: 0; font-size: 1.25rem; line-height: 1.3; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.bw-dialog-title-copy p { margin: 4px 0 0; font-size: 0.84375rem; line-height: 1.45; color: var(--md-sys-color-on-surface-variant, var(--app-muted)); overflow-wrap: anywhere; }
+.bitwarden-folders-error, .bitwarden-folder-warning { min-height: 44px; border-radius: 16px; display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; gap: 10px; padding: 10px 14px; margin-bottom: 12px; line-height: 1.5; color: var(--md-sys-color-on-error-container, var(--app-text)); background: var(--md-sys-color-error-container, var(--app-surface-high)); }
 .bitwarden-folders-toolbar { min-width: 0; display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
-.bitwarden-folders-toolbar label { min-width: 0; min-height: 44px; flex: 1 1 auto; border: 1px solid var(--md-sys-color-outline, var(--app-outline)); border-radius: 8px; display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; gap: 8px; padding: 0 12px; background: var(--md-sys-color-surface-container-lowest, var(--app-surface)); }
-.bitwarden-folders-toolbar input { min-width: 0; min-height: 42px; border: 0; outline: 0; color: var(--app-text); background: transparent; font: inherit; }
-.bitwarden-folder-create { border: 1px solid var(--md-sys-color-primary, var(--app-primary)); border-radius: 8px; display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: end; gap: 12px; padding: 12px; margin-bottom: 12px; background: var(--md-sys-color-primary-container, var(--app-selected)); }
-.bitwarden-folder-form-icon, .bitwarden-folder-icon { width: 40px; height: 40px; border-radius: 8px; display: grid; place-items: center; color: var(--app-primary); background: var(--md-sys-color-surface-container-high, var(--app-surface-high)); }
-.bitwarden-folder-icon.unreadable { color: var(--md-sys-color-error, var(--app-primary)); }
-.bitwarden-folder-create label, .bitwarden-folder-action-form label, .bitwarden-folder-move-form label { min-width: 0; display: grid; gap: 6px; font-weight: 600; }
-.bitwarden-folder-create input, .bitwarden-folder-action-form input, .bitwarden-folder-move-form select { width: 100%; min-width: 0; min-height: 44px; border: 1px solid var(--md-sys-color-outline, var(--app-outline)); border-radius: 8px; padding: 8px 12px; color: var(--app-text); background: var(--md-sys-color-surface-container-lowest, var(--app-surface)); font: inherit; }
+.bitwarden-folders-toolbar m3e-form-field { flex: 1 1 auto; min-width: 0; }
+.bitwarden-folder-create { border: 0; border-radius: 20px; display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: end; gap: 12px; padding: 14px 16px; margin-bottom: 12px; background: var(--md-sys-color-surface-container-low, var(--app-selected)); }
+.bitwarden-folder-form-icon, .bitwarden-folder-icon { width: 40px; height: 40px; border-radius: 999px; display: grid; place-items: center; color: var(--md-sys-color-on-secondary-container, var(--app-primary)); background: var(--md-sys-color-secondary-container, var(--app-surface-high)); }
+.bitwarden-folder-icon.unreadable { color: var(--md-sys-color-on-error-container, var(--app-primary)); background: var(--md-sys-color-error-container, var(--app-surface-high)); }
+.bitwarden-folder-create m3e-form-field, .bitwarden-folder-action-form m3e-form-field, .bitwarden-folder-move-form m3e-form-field { width: 100%; min-width: 0; }
 .bitwarden-folder-create > div, .bitwarden-folder-action-form > div, .bitwarden-folder-delete-confirmation > div { display: flex; justify-content: flex-end; gap: 8px; }
 .bitwarden-folders-status { min-height: 24px; margin: 0 0 8px; color: var(--md-sys-color-on-surface-variant, var(--app-muted)); }
-.bitwarden-folders-list-shell, .bitwarden-folder-routing { border: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); border-radius: 8px; overflow: hidden; background: var(--md-sys-color-surface-container-lowest, var(--app-surface)); }
+.bitwarden-folders-list-shell, .bitwarden-folder-routing { border: 0; border-radius: 20px; overflow: hidden; background: var(--md-sys-color-surface-container-low, var(--app-surface)); }
 .bitwarden-folder-routing { margin-top: 12px; }
-.bitwarden-folders-list-heading { min-height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px 10px 16px; }
+.bitwarden-folders-list-heading { min-height: 56px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px 10px 16px; }
 .bitwarden-folders-list-heading > div, .bitwarden-folder-copy, .bitwarden-folder-delete-confirmation > span { min-width: 0; display: grid; gap: 2px; }
 .bitwarden-folders-list-heading small, .bitwarden-folder-copy small, .bitwarden-folder-detail small, .bitwarden-folder-action-form small, .bitwarden-folder-delete-confirmation small, .bitwarden-folder-move-form small { color: var(--md-sys-color-on-surface-variant, var(--app-muted)); overflow-wrap: anywhere; }
 .bitwarden-folders-list, .bitwarden-folder-routing { list-style: none; margin: 0; padding: 0; }
-.bitwarden-folders-list { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
-.bitwarden-folders-list > li + li { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
+.bitwarden-folders-list { display: grid; gap: 3px; padding-inline: 8px; }
 .bitwarden-folder-row { min-width: 0; width: 100%; --m3e-list-item-two-line-height: 72px; }
 .bitwarden-folder-row > strong { font-weight: 500; overflow-wrap: anywhere; }
 .bitwarden-folder-row.selected {  --m3e-list-item-container-color: var(--md-sys-color-secondary-container, var(--app-selected));  }
 .bitwarden-folder-copy strong { overflow-wrap: anywhere; }
-.bitwarden-folder-detail { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); display: grid; gap: 12px; padding: 12px 16px; background: var(--md-sys-color-surface-container-low, var(--app-surface)); }
+.bitwarden-folder-detail { border-top: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, var(--app-outline)) 55%, transparent); display: grid; gap: 12px; padding: 12px 16px; background: var(--md-sys-color-surface-container, var(--app-surface)); }
 .bitwarden-folder-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .bitwarden-folder-delete-action, .bitwarden-folder-confirm-delete { color: var(--md-sys-color-error, var(--app-primary)); }
 .bitwarden-folder-action-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 12px; }
-.bitwarden-folder-delete-confirmation { border: 1px solid var(--md-sys-color-error, var(--app-primary)); border-radius: 8px; display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px; color: var(--md-sys-color-on-error-container, var(--app-text)); background: var(--md-sys-color-error-container, var(--app-surface-high)); }
-.bitwarden-folders-empty { min-height: 104px; border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); display: flex; align-items: center; justify-content: center; gap: 8px; padding: 16px; color: var(--md-sys-color-on-surface-variant, var(--app-muted)); text-align: center; }
-.bitwarden-folders-more { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); display: flex; justify-content: center; padding: 4px 12px; }
+.bitwarden-folder-delete-confirmation { border: 0; border-radius: 16px; display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px 14px; color: var(--md-sys-color-on-error-container, var(--app-text)); background: var(--md-sys-color-error-container, var(--app-surface-high)); }
+.bitwarden-folders-empty { min-height: 104px; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 16px; color: var(--md-sys-color-on-surface-variant, var(--app-muted)); text-align: center; }
+.bitwarden-folders-more { display: flex; justify-content: center; padding: 4px 12px; }
 .bitwarden-folder-move-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: end; gap: 12px; padding: 0 16px 16px; }
 .bitwarden-folders-dialog > footer { min-height: 60px; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-top: 12px; color: var(--md-sys-color-on-surface-variant, var(--app-muted)); }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }

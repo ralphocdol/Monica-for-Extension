@@ -1,9 +1,9 @@
 import { selectPasskeyRegistrationAlgorithm } from "./registration-policy";
 
-/** Edge's JSON parser materializes this optional boolean even when it was omitted. */
+/** Browser JSON parsers materialize these inert false defaults when omitted. */
 export function requestedPasskeyExtensionNames(extensions?: AuthenticationExtensionsClientInputs): string[] {
   return Object.entries(extensions || {})
-    .filter(([name, value]) => !(name === "enforceCredentialProtectionPolicy" && value === false))
+    .filter(([name, value]) => !(value === false && (name === "enforceCredentialProtectionPolicy" || name === "credProps")))
     .map(([name]) => name);
 }
 
@@ -30,7 +30,7 @@ export interface PasskeyGetInterceptionInput {
 export function shouldInterceptPasskeyCreate(input: PasskeyCreateInterceptionInput): boolean {
   return input.topLevel
     && input.authenticatorAttachment !== "cross-platform"
-    && input.extensionNames.every((name) => name === "credProps")
+    && input.extensionNames.every((name) => ["credProps", "prf", "hmac-secret"].includes(name))
     && selectPasskeyRegistrationAlgorithm(input.algorithms) !== undefined;
 }
 
@@ -38,6 +38,6 @@ export function shouldInterceptPasskeyGet(input: PasskeyGetInterceptionInput): b
   return input.topLevel
     && input.mediation !== "conditional"
     && input.mediation !== "silent"
-    && input.extensionNames.length === 0
+    && input.extensionNames.every(name => ['prf', 'getCredBlob', 'largeBlob'].includes(name))
     && !input.externalOnly;
 }

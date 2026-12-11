@@ -150,7 +150,7 @@ export function validateVaultPayload(payload: unknown): VaultState {
   catch { throw new Error('Vault payload is invalid or unsupported'); }
   if (
     state.magic !== "MONICA_EXTENSION_VAULT" ||
-    state.schemaVersion !== 2 ||
+    (state.schemaVersion !== 2 && state.schemaVersion !== 3) ||
     !Array.isArray(state.items) ||
     !Array.isArray(state.providers) ||
     !Array.isArray(state.mutationQueue) ||
@@ -172,6 +172,7 @@ export function validateVaultPayload(payload: unknown): VaultState {
     (state.settings.windowsHello !== undefined && !validWindowsHelloBinding(state.settings.windowsHello)) ||
     !validSitePolicySettings(state.settings) ||
     !validAutoLockMinutes(state.settings.autoLockMinutes) ||
+    (state.settings.passkeyPrfCreationEnabled !== undefined && typeof state.settings.passkeyPrfCreationEnabled !== "boolean") ||
     !state.providers.some((provider) => provider.id === state.settings.defaultProviderId)
   ) {
     throw new Error("Vault payload is invalid or unsupported");
@@ -222,6 +223,8 @@ function validProviderConflict(value: unknown): boolean {
   const conflict = value as Record<string, unknown>;
   return typeof conflict.id === "string" && typeof conflict.providerId === "string" && typeof conflict.itemId === "string"
     && typeof conflict.reason === "string" && typeof conflict.detectedAt === "string"
+    && (conflict.uploadFailed === undefined || conflict.uploadFailed === true)
+    && (conflict.remoteDeletedId === undefined || typeof conflict.remoteDeletedId === 'string' && Boolean(conflict.remoteDeletedId) && conflict.remoteDeletedId.length <= 4096)
     && (conflict.local === undefined || Boolean(conflict.local) && typeof conflict.local === "object" && !Array.isArray(conflict.local))
     && (conflict.remote === undefined || Boolean(conflict.remote) && typeof conflict.remote === "object" && !Array.isArray(conflict.remote));
 }

@@ -10,6 +10,7 @@ import type {
   KeePassHistorySummary
 } from "../providers/keepass/keepass-history";
 import { vaultClient } from "../runtime/client";
+import M3eIconBadge from "./M3eIconBadge.vue";
 
 const props = defineProps<{
   item: VaultItem;
@@ -221,15 +222,18 @@ function errorMessage(cause: unknown): string {
 <template>
   <div class="modal-backdrop keepass-history-backdrop" role="presentation" @mousedown.self="closeDialog">
     <section ref="dialogRoot" class="editor-dialog keepass-history-dialog" role="dialog" aria-modal="true" :aria-labelledby="'keepass-history-title'">
-      <header>
-        <div>
-          <h2 id="keepass-history-title">{{ tr('KeePass 历史 · {0}', { 0: item.title }) }}</h2>
-          <p>{{ tr('历史值按字段逐项读取；恢复前会先保存当前版本，完成后需要导出 KDBX。') }}</p>
+      <header class="kp-dialog-header">
+        <div class="kp-dialog-heading">
+          <M3eIconBadge tone="tertiary" size="44px" icon-size="22px" :animate-on-hover="false" aria-hidden="true">
+            <m3e-icon name="history" />
+          </M3eIconBadge>
+          <div class="kp-dialog-title-copy">
+            <h2 id="keepass-history-title">{{ tr('KeePass 历史 · {0}', { 0: item.title }) }}</h2>
+            <p>{{ tr('恢复前会保留当前版本。恢复后，请导出 KDBX 保存更改。') }}</p>
+          </div>
         </div>
         <m3e-icon-button data-dialog-close :aria-label="tr('关闭 KeePass 历史')" :disabled="restoreBusy" @click="closeDialog"><m3e-icon name="close"></m3e-icon></m3e-icon-button>
       </header>
-
-      <div class="keepass-history-boundary"><m3e-icon name="encrypted"></m3e-icon><span>{{ tr('仅 Monica 管理页能够读取历史。Popup 和网页内容脚本无法访问历史字段、附件信息或恢复操作。') }}</span></div>
 
       <m3e-form-field v-field-label variant="filled" hide-required-marker v-if="providers.length > 1" class="keepass-history-provider"><label slot="label">{{ tr('历史来源') }}</label><component :is="materialSelectTag" @input="selectedProviderId = ($event.target as HTMLElement &amp; { value: string }).value"  :disabled="Boolean(busy)" @change="changeProvider"><component :is="materialOptionTag" :selected.prop="String(selectedProviderId ?? '') === String(provider.id)" v-for="provider in providers" :key="provider.id" :value="provider.id">{{ provider.name }}</component></component></m3e-form-field>
 
@@ -296,58 +300,58 @@ function errorMessage(cause: unknown): string {
         </section>
       </div>
 
-      <footer><span>{{ tr('字段值仅在本对话框中按需解密。') }}</span><m3e-button variant="text" type="button" :disabled="restoreBusy" @click="closeDialog">{{ tr('关闭') }}</m3e-button></footer>
+      <footer><m3e-button variant="text" type="button" :disabled="restoreBusy" @click="closeDialog">{{ tr('关闭') }}</m3e-button></footer>
     </section>
   </div>
 </template>
 
 <style scoped>
-.keepass-history-dialog { width: min(100%, 980px); max-height: calc(100dvh - 32px); overflow: auto; overflow-x: hidden; border-radius: 16px; }
+.keepass-history-dialog { width: min(100%, 980px); max-height: calc(100dvh - 32px); overflow: auto; overflow-x: hidden; border-radius: 28px; }
 .keepass-history-dialog :deep(m3e-icon) { --m3e-icon-size: 20px; }
 .keepass-history-dialog :deep(m3e-icon-button) { --m3e-icon-button-icon-size: 20px; }
 .keepass-history-dialog :deep(m3e-button) { --m3e-button-icon-size: 20px; min-height: 44px; }
 .keepass-history-dialog > header, .keepass-history-dialog > header > div { min-width: 0; overflow-x: clip; }
-.keepass-history-boundary, .keepass-history-error { min-height: 48px; border-radius: 8px; display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; gap: 10px; padding: 10px 12px; margin-bottom: 12px; line-height: 1.5; }
-.keepass-history-boundary { color: var(--md-sys-color-on-secondary-container, var(--app-text)); background: var(--md-sys-color-secondary-container, var(--app-selected)); }
-.keepass-history-error { border: 1px solid var(--md-sys-color-error, var(--app-primary)); color: var(--md-sys-color-on-error-container, var(--app-text)); background: var(--md-sys-color-error-container, var(--app-surface-high)); }
-.keepass-history-provider { display: grid; gap: 6px; margin-bottom: 12px; font-weight: 600; }
-.keepass-history-provider select { min-height: 44px; border: 1px solid var(--md-sys-color-outline, var(--app-outline)); border-radius: 8px; padding: 8px 12px; color: var(--app-text); background: var(--md-sys-color-surface-container-lowest, var(--app-surface)); font: inherit; }
+.kp-dialog-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.kp-dialog-heading { display: flex; align-items: flex-start; gap: 14px; min-width: 0; flex: 1 1 auto; }
+.kp-dialog-title-copy { min-width: 0; }
+.kp-dialog-title-copy h2 { margin: 0; font-size: 1.25rem; line-height: 1.3; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.kp-dialog-title-copy p { margin: 4px 0 0; font-size: 0.84375rem; line-height: 1.45; color: var(--md-sys-color-on-surface-variant, var(--app-muted)); overflow-wrap: anywhere; }
+.keepass-history-error { min-height: 44px; border-radius: 16px; display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; gap: 10px; padding: 10px 14px; margin-bottom: 12px; line-height: 1.5; border: 0; color: var(--md-sys-color-on-error-container, var(--app-text)); background: var(--md-sys-color-error-container, var(--app-surface-high)); }
+.keepass-history-provider { width: 100%; min-width: 0; margin-bottom: 12px; }
 .keepass-history-status { min-height: 24px; margin: 0 0 8px; color: var(--md-sys-color-on-surface-variant, var(--app-muted)); line-height: 1.5; }
 .keepass-history-layout { min-width: 0; display: grid; grid-template-columns: minmax(280px, 0.82fr) minmax(0, 1.18fr); gap: 12px; align-items: start; }
-.keepass-history-list-shell, .keepass-history-detail-shell { min-width: 0; border: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); border-radius: 8px; overflow: hidden; background: var(--md-sys-color-surface-container-lowest, var(--app-surface)); }
-.keepass-history-section-heading { min-height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px 10px 16px; }
+.keepass-history-list-shell, .keepass-history-detail-shell { min-width: 0; border: 0; border-radius: 20px; overflow: hidden; background: var(--md-sys-color-surface-container-low, var(--app-surface)); }
+.keepass-history-section-heading { min-height: 56px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px 10px 16px; }
 .keepass-history-section-heading > div { min-width: 0; display: grid; gap: 2px; }
 .keepass-history-section-heading small, .keepass-history-copy small, .keepass-history-field-head small, .keepass-history-attachments small, .keepass-history-restore-confirmation small { color: var(--md-sys-color-on-surface-variant, var(--app-muted)); overflow-wrap: anywhere; }
-.keepass-history-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
-.keepass-history-list > li + li { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
+.keepass-history-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; padding-inline: 8px; }
 .keepass-history-row { min-width: 0; width: 100%; --m3e-list-item-two-line-height: 72px; }
 .keepass-history-row > strong { font-weight: 500; overflow-wrap: anywhere; }
 .keepass-history-row.selected {  --m3e-list-item-container-color: var(--md-sys-color-secondary-container, var(--app-selected));  }
 .keepass-history-row:disabled { cursor: default; opacity: .6; }
-.keepass-history-icon { width: 40px; height: 40px; border-radius: 8px; display: grid; place-items: center; color: var(--app-primary); background: var(--md-sys-color-surface-container-high, var(--app-surface-high)); }
+.keepass-history-icon { width: 40px; height: 40px; border-radius: 999px; display: grid; place-items: center; color: var(--md-sys-color-on-secondary-container, var(--app-primary)); background: var(--md-sys-color-secondary-container, var(--app-surface-high)); }
 .keepass-history-copy { min-width: 0; display: grid; gap: 2px; }
 .keepass-history-copy strong { overflow-wrap: anywhere; }
-.keepass-history-more { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); display: flex; justify-content: center; padding: 4px 12px; }
-.keepass-history-empty { min-height: 120px; border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); display: flex; align-items: center; justify-content: center; gap: 8px; padding: 16px; color: var(--md-sys-color-on-surface-variant, var(--app-muted)); text-align: center; line-height: 1.5; }
-.keepass-history-empty > m3e-icon { inline-size: 24px; block-size: 24px; flex: 0 0 24px; display: grid; place-items: center; line-height: 1; }
-.keepass-history-detail { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
+.keepass-history-more { display: flex; justify-content: center; padding: 4px 12px; }
+.keepass-history-empty { min-height: 120px; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 16px; color: var(--md-sys-color-on-surface-variant, var(--app-muted)); text-align: center; line-height: 1.5; }
+.keepass-history-empty > m3e-icon { box-sizing: content-box; padding: 2px; flex: none; }
+.keepass-history-detail { border-top: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, var(--app-outline)) 55%, transparent); }
 .keepass-history-facts { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.keepass-history-facts > div { min-width: 0; display: grid; gap: 2px; padding: 10px 12px; border-bottom: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
-.keepass-history-facts > div:nth-child(odd) { border-right: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
+.keepass-history-facts > div { min-width: 0; display: grid; gap: 2px; padding: 10px 12px; }
 .keepass-history-facts dt { color: var(--md-sys-color-on-surface-variant, var(--app-muted)); font-size: .875em; }
 .keepass-history-facts dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
-.keepass-history-fields, .keepass-history-attachments { padding: 12px; border-bottom: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
+.keepass-history-fields, .keepass-history-attachments { padding: 12px; }
 .keepass-history-fields h3, .keepass-history-attachments h3 { margin: 0 0 8px; font-size: 1rem; }
 .keepass-history-fields ul, .keepass-history-attachments ul { list-style: none; margin: 0; padding: 0; }
-.keepass-history-fields li + li, .keepass-history-attachments li + li { border-top: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); }
+.keepass-history-fields li + li, .keepass-history-attachments li + li { border-top: 1px solid color-mix(in srgb, var(--md-sys-color-outline-variant, var(--app-outline)) 55%, transparent); }
 .keepass-history-field-head { min-height: 56px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .keepass-history-field-head > span, .keepass-history-attachments li > span { min-width: 0; display: grid; gap: 2px; }
 .keepass-history-field-head strong, .keepass-history-attachments strong { overflow-wrap: anywhere; }
-.keepass-history-field-value { max-height: 180px; margin: 0 0 10px; border: 1px solid var(--md-sys-color-outline-variant, var(--app-outline)); border-radius: 8px; overflow: auto; padding: 10px 12px; color: var(--app-text); background: var(--md-sys-color-surface-container-low, var(--app-surface-high)); font: 400 .875rem/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.keepass-history-field-value { max-height: 180px; margin: 0 0 10px; border: 0; border-radius: 14px; overflow: auto; padding: 10px 12px; color: var(--app-text); background: var(--md-sys-color-surface-container, var(--app-surface-high)); font: 400 .875rem/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .keepass-history-attachments p { margin: 0; color: var(--md-sys-color-on-surface-variant, var(--app-muted)); }
 .keepass-history-attachments li { min-height: 52px; display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; gap: 10px; }
 .keepass-history-restore-action { display: flex; justify-content: flex-end; padding: 12px; }
-.keepass-history-restore-confirmation { margin: 12px; border: 1px solid var(--md-sys-color-error, var(--app-primary)); border-radius: 8px; display: grid; grid-template-columns: 32px minmax(0, 1fr); align-items: start; gap: 12px; padding: 12px; color: var(--md-sys-color-on-error-container, var(--app-text)); background: var(--md-sys-color-error-container, var(--app-surface-high)); }
+.keepass-history-restore-confirmation { margin: 12px; border: 0; border-radius: 16px; display: grid; grid-template-columns: 32px minmax(0, 1fr); align-items: start; gap: 12px; padding: 12px 14px; color: var(--md-sys-color-on-error-container, var(--app-text)); background: var(--md-sys-color-error-container, var(--app-surface-high)); }
 .keepass-history-restore-confirmation > span { min-width: 0; display: grid; gap: 4px; line-height: 1.5; }
 .keepass-history-restore-confirmation > div { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 8px; }
 .keepass-history-confirm-restore { color: var(--md-sys-color-error, var(--app-primary)); }
@@ -362,7 +366,6 @@ function errorMessage(cause: unknown): string {
   .keepass-history-dialog { padding: 12px; }
   .keepass-history-section-heading, .keepass-history-row { padding-inline: 12px; }
   .keepass-history-facts { grid-template-columns: minmax(0, 1fr); }
-  .keepass-history-facts > div:nth-child(odd) { border-right: 0; }
   .keepass-history-field-head { align-items: stretch; flex-direction: column; padding-block: 8px; }
   .keepass-history-field-head > m3e-button { width: 100%; }
   .keepass-history-restore-confirmation > div, .keepass-history-dialog > footer { align-items: stretch; flex-direction: column; }

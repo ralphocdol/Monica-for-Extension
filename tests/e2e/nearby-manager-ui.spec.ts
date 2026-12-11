@@ -30,9 +30,10 @@ test("nearby sync page pairs through the background owner and explains a missing
 
     const page = manager.locator("[data-settings-page=wifi-sync]");
     await expect(manager.locator('[data-settings-entry="nearby-sync"]')).toHaveCount(0);
-    await expect(page.getByText('先在两端完成一次配对，再同步密码库。')).toBeVisible();
+    await expect(page.getByText('先配对设备，再开始同步。', { exact: true })).toBeVisible();
 
     // Settings round-trip through the encrypted preferences store.
+    await page.locator('[data-nearby-preferences] [slot="header"]').click();
     await page.getByRole("textbox", { name: "设备名称", exact: true }).fill("Synthetic work browser");
     await page.getByRole("button", { name: "保存", exact: true }).click();
     await expect(page.getByRole("textbox", { name: "设备名称", exact: true })).toBeEnabled();
@@ -49,6 +50,7 @@ test("nearby sync page pairs through the background owner and explains a missing
     const encode = (text: string) => Buffer.from(text).toString('base64url');
     const hotspot = `monica-hotspot:1:${encode('Monica synthetic')}:${encode('synthetic-only')}:${encode(lan)}`;
     const invitation = page.getByRole('textbox', { name: '配对邀请', exact: true });
+    await page.getByRole('button', { name: '输入配对链接', exact: true }).click();
     await invitation.fill(hotspot);
     await expect(page.locator('[data-nearby-hotspot]')).toContainText('浏览器无法自动加入热点');
     await expect(page.locator('[data-nearby-hotspot]')).toContainText('Monica synthetic');
@@ -65,6 +67,7 @@ test("nearby sync page pairs through the background owner and explains a missing
     // Leaving the page releases the single manager lease; reopening works.
     await manager.getByRole("button", { name: "返回" }).click();
     await manager.locator('[data-settings-entry="wifi-sync"]').click();
+    await page.locator('[data-nearby-preferences] [slot="header"]').click();
     await expect(page.getByRole("textbox", { name: "设备名称", exact: true })).toHaveValue("Synthetic work browser");
     expect(errors).toEqual([]);
   } finally { await context.close(); }

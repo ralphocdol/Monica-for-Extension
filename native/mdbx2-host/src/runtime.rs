@@ -32,6 +32,8 @@ mod content_metadata;
 mod content_attachments;
 #[path = "content_write.rs"]
 mod content_write;
+#[path = "local_commit.rs"]
+mod local_commit;
 
 #[cfg(test)]
 #[path = "interop315_tests.rs"]
@@ -680,6 +682,11 @@ impl HostRuntime {
             "object.restoreBatch" => self.object_restore_batch(params),
             "object.delete" => self.object_delete(params),
             "object.batch" => self.object_batch(params),
+            "object.localBatch" => self.object_batch_inner(params, Some(local_commit::Action::Execute)),
+            "object.localQuery" => self.object_batch_inner(params, Some(local_commit::Action::Query)),
+            "object.localStop" => self.object_batch_inner(params, Some(local_commit::Action::Stop)),
+            "object.localCapabilities" => local_commit::capabilities(self, params),
+            "object.localAcknowledge" => local_commit::acknowledge(self, params),
             "object.operation.status" => self.object_operation_status(params),
             "object.operation.resolve" => self.object_operation_resolve(params),
             "history.list" => self.history_list(params),
@@ -694,6 +701,8 @@ impl HostRuntime {
             "snapshot.restore" => self.snapshot_restore(params),
             "conflict.list" => self.conflict_list(params),
             "conflict.resolve" => self.conflict_resolve(params),
+            "conflict.review" => self.conflict_review(params),
+            "conflict.resolveReviewed" => self.conflict_resolve_reviewed(params),
             "attachment.list" => self.attachment_list(params),
             "attachment.read.begin" => self.attachment_read_begin(params),
             "attachment.read.chunk" => self.attachment_read_chunk(params),
@@ -778,6 +787,7 @@ impl HostRuntime {
             "maxConflictPageSize": MAX_CONFLICT_PAGE_SIZE,
             "maxConflictResultBytes": MAX_CONFLICT_RESULT_BYTES,
             "supportsConflictResolution": true,
+            "conflictReviewVersion": 1,
             "maxAttachmentBytes": MAX_ATTACHMENT_BYTES,
             "maxAttachmentPageSize": MAX_ATTACHMENT_PAGE_SIZE,
             "maxAttachmentSessions": MAX_ATTACHMENT_SESSIONS,
@@ -2786,6 +2796,27 @@ impl HostRuntime {
             })
     }
 
+    fn conflict_review(&self, params: Value) -> Result<Value, RpcFailure> {
+        let mut params = take_object(params, "conflict.review params must be an object.")?;
+        let handle = take_uuid(&mut params, "vaultHandle")?;
+        let conflict = take_uuid(&mut params, "conflictId")?;
+        reject_unknown(params)?;
+        let value = self.require_open_vault(&handle)?.review_entry_conflict(conflict)
+            .map_err(|_| RpcFailure::new("conflict-review-unavailable", "Conflict versions cannot be safely disclosed in this session.", false))?;
+        if value.len() > 512 * 1024 { return Err(RpcFailure::invalid("Conflict review exceeds its disclosure limit.")); }
+        serde_json::from_str(&value).map_err(|_| RpcFailure::storage("Conflict review response is invalid."))
+    }
+
+    fn conflict_resolve_reviewed(&self, params: Value) -> Result<Value, RpcFailure> {
+        let mut params = take_object(params, "conflict.resolveReviewed params must be an object.")?;
+        let handle = take_uuid(&mut params, "vaultHandle")?;
+        let decision = params.remove("decision").ok_or_else(|| RpcFailure::invalid("Conflict decision is required."))?;
+        reject_unknown(params)?;
+        let result = self.require_open_vault(&handle)?.resolve_reviewed_entry_conflict(decision.to_string())
+            .map_err(|_| RpcFailure::new("conflict-review-changed", "Conflict decision was not applied. Reopen the comparison or retry the same operation.", false))?;
+        serde_json::from_str(&result).map_err(|_| RpcFailure::storage("Conflict decision response is invalid."))
+    }
+
     fn conflict_list(&self, params: Value) -> Result<Value, RpcFailure> {
         let mut params = take_object(params, "conflict.list params must be an object.")?;
         let vault_handle = take_uuid(&mut params, "vaultHandle")?;
@@ -3831,7 +3862,13 @@ impl HostRuntime {
     }
 
     fn object_batch(&mut self, params: Value) -> Result<Value, RpcFailure> {
+        self.object_batch_inner(params, None)
+    }
+
+    fn object_batch_inner(&mut self, params: Value, action: Option<local_commit::Action>) -> Result<Value, RpcFailure> {
+        let local = action.is_some();
         let mut params = take_object(params, "object.batch params must be an object.")?;
+        let local_epoch = if local { Some(take_uuid(&mut params, "localEpoch")?) } else { None };
         let vault_handle = take_uuid(&mut params, "vaultHandle")?;
         let operation_id = take_optional_uuid(&mut params, "operationId")?;
         let operation_scope = take_optional_string(&mut params, "operationScope", 128)?;
@@ -3945,7 +3982,7 @@ impl HostRuntime {
             }
         }
         let semantic_bytes = object_mutation_semantic_bytes(&parsed)?;
-        if write_revision.is_some()
+        if !local && write_revision.is_some()
             && parsed
                 .iter()
                 .any(|item| !matches!(item, ObjectMutation::Delete { .. }))
@@ -3960,6 +3997,15 @@ impl HostRuntime {
                 "MDBX2 Object batch exceeds the Native Host intent limit.",
                 false,
             ));
+        }
+        if let Some(action) = action {
+            let scope = operation_scope.ok_or_else(|| RpcFailure::invalid("Local writes require a scope."))?;
+            let revision = write_revision.ok_or_else(|| RpcFailure::invalid("Local writes require a frozen revision."))?;
+            return match action {
+                local_commit::Action::Execute => local_commit::execute(self, vault_handle, local_epoch.unwrap(), scope, parsed, revision),
+                local_commit::Action::Query => local_commit::inspect(self, vault_handle, local_epoch.unwrap(), scope, parsed, revision, false),
+                local_commit::Action::Stop => local_commit::inspect(self, vault_handle, local_epoch.unwrap(), scope, parsed, revision, true),
+            };
         }
         let result = self.execute_object_mutations(
             vault_handle,
@@ -4207,13 +4253,8 @@ impl HostRuntime {
                     false,
                 ));
             }
-            if receipt.commit_id.is_none() && receipt.plan_sha256 != plan.plan_sha256 {
-                return Err(RpcFailure::new(
-                    "object-operation-state-changed",
-                    "MDBX2 Object operation state changed before its durable retry completed.",
-                    false,
-                ));
-            }
+            // The operation may have committed before its local receipt was
+            // persisted. History recovery must precede comparing today's plan.
             return Ok(receipt.clone());
         }
         let mut next_state = self.object_operations.clone();
@@ -5242,7 +5283,11 @@ fn find_operation_commit(
         };
         cursor = Some(next_cursor);
     }
-    Ok(None)
+    Err(RpcFailure::new(
+        "object-operation-history-incomplete",
+        "MDBX2 operation history exceeds the bounded recovery window; the original operation is retained.",
+        false,
+    ))
 }
 
 fn prune_object_operation_receipts(

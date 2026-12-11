@@ -27,6 +27,7 @@ import { createCredentialRuntime } from './credential-runtime';
 import { createPasskeyRuntime } from './passkey-runtime';
 import { createPasskeyJournal } from './passkey-journal';
 import { createPasskeyVerificationRuntime } from './passkey-verification-runtime';
+import { createAutofillPickerRuntime } from './autofill-picker-runtime';
 import { createAutofillRuntime } from './autofill-runtime';
 import { createKeePassRuntime } from './keepass-runtime';
 import { createBitwardenRuntime } from './bitwarden-runtime';
@@ -86,6 +87,10 @@ export function startBackground() {
     const passkeyVerificationRuntime = createPasskeyVerificationRuntime({
         service: service,
         get windowsHelloNativeClient() { return mdbxRuntime.windowsHelloNativeClient; },
+    });
+    const autofillPickerRuntime = createAutofillPickerRuntime({
+        service: service,
+        get afterRuntimeRequest() { return commandEffects.afterRuntimeRequest; },
     });
     const autofillRuntime = createAutofillRuntime({
         get afterRuntimeRequest() { return commandEffects.afterRuntimeRequest; },
@@ -254,6 +259,8 @@ export function startBackground() {
         stringAccountConfig: mdbxRuntime.stringAccountConfig,
     });
     const mdbxObjectRuntime = createMdbxObjectRuntime({
+        service,
+        conflictVaultStatus: handle => mdbxRuntime.mdbx2NativeClient.vaultStatus(handle),
         mdbx2NativeClient: mdbxRuntime.mdbx2NativeClient,
         requireMdbx2VaultHandle: mdbxRuntime.requireMdbx2VaultHandle,
     });
@@ -327,6 +334,7 @@ export function startBackground() {
         ...passkeyRuntime.handlers,
         ...passkeyVerificationRuntime.handlers,
         ...autofillRuntime.handlers,
+        ...autofillPickerRuntime.handlers,
         ...bitwardenRuntime.handlers,
         ...transferRuntime.handlers,
         ...projectRuntime.handlers,
@@ -343,6 +351,12 @@ export function startBackground() {
     async function handleRequest(request: ExtensionRequest, sender: chrome.runtime.MessageSender): Promise<unknown> { return executeCommand(request, sender, routeRequest); }
     chrome.webNavigation.onCommitted.addListener(passkeyRuntime.navigationCommitted);
     chrome.tabs.onRemoved.addListener(passkeyRuntime.tabRemoved);
+    chrome.webNavigation.onCommitted.addListener(autofillPickerRuntime.navigationCommitted);
+    chrome.webNavigation.onHistoryStateUpdated.addListener(autofillPickerRuntime.navigationCommitted);
+    chrome.webNavigation.onReferenceFragmentUpdated.addListener(autofillPickerRuntime.navigationCommitted);
+    chrome.tabs.onRemoved.addListener(autofillPickerRuntime.tabRemoved);
+    chrome.tabs.onActivated.addListener(autofillPickerRuntime.tabActivated);
+    chrome.storage.onChanged.addListener(autofillPickerRuntime.storageChanged);
     installBackgroundEvents({
         AUTO_LOCK_ALARM,
         AUTO_SYNC_ALARM,

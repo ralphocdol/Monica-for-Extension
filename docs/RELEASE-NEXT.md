@@ -1,13 +1,70 @@
 # Monica for Extension — 下一版 / Next release
 
-当前版本 / Current version **1.0.105**
+当前版本 / Current version **1.0.107**
+
+当前开发代号 / Development codename **Hanekawa Tsubasa（羽川翼）**
+
+## 待发布 / Unreleased
+
+- 自动填充支持分格密码、验证码和四格卡号，能处理分开的生日、国家切换后的地址和有明确选项的自定义选择器。原生登录弹窗内可用键盘选账号；超过字段长度时会说明原因。工具栏会显示唯一可填支付框的域名，点选后才填写。
+- Autofill supports segmented credentials and card numbers, split birthdays, address fields replaced by a country change, and labelled custom selectors. Keyboard selection works inside native dialogs. Short credential fields explain why nothing was filled. The popup identifies a sole fillable payment frame before filling a selected card.
+
+- 新建或编辑 Wi-Fi 和条码时可从图片识别并填入表单。保存密码前即可预览验证码；预览 HOTP 不会推进计数器。
+- Fill Wi-Fi and barcode forms by reading a local image. Preview verification codes before saving passwords without advancing the HOTP counter.
+
+- 新建或编辑密码时，可直接为凭据添加内嵌验证器，配置 TOTP、HOTP、Steam Guard、Yandex 或 mOTP，也可粘贴链接或导入二维码图片。验证器随密码一起保存。
+- Add an inline TOTP, HOTP, Steam Guard, Yandex or mOTP authenticator when creating or editing a password. Enter the parameters, paste a link, or import a QR image. The authenticator is saved with the credential.
+
+- 筛选和设置的选项移除重复的直角焦点框，键盘焦点沿着当前圆角，选中仍以底色和勾号标示。
+- Filter and settings chips use a rounded keyboard focus ring instead of a duplicate square outline. Selected chips retain their fill and check mark.
+
+- 管理器的筛选、表单、密码源和管理弹窗用填充式控件与色面分组，减少层层描边和重复说明。新建与详情仍从右侧展开；保留键盘焦点和关键操作确认。
+- Use filled controls and tonal groups for filters, forms, password sources and management dialogs. Remove repeated outlines and explanatory copy, while keeping the right-side sheets, visible keyboard focus and confirmations for consequential actions.
+
+- 工具栏弹窗用 Material 3 色面、形状和留白组织网页状态、解锁与底部动作，减少装饰描边并保留键盘焦点提示。
+- Use Material 3 surfaces, shape, and spacing to group site context, unlock, and footer actions in the toolbar popup. Remove decorative outlines while retaining visible keyboard focus.
+
+- 文件导出在选择格式后才显示兼容性和加密选项；不兼容时可直接切换到 Monica JSON。安全发送可在当前页连接 Bitwarden 或 Vaultwarden。
+- File export shows compatibility and encryption options after a format is selected, and offers Monica JSON when the chosen format is incompatible. Secure Send can connect Bitwarden or Vaultwarden from the same page.
+- 解锁与保护默认显示当前方式，按需展开修改表单。加密备份分为创建和恢复两个入口。改善窄窗大字号下的底栏、编辑器和工具栏解锁页，精简 KeePass、Bitwarden 和 MDBX 弹窗的说明。
+- Unlock and protection opens on the current method and reveals the change form on demand. Encrypted backup has separate create and restore actions. Improve the bottom bar, editor and toolbar unlock for narrow windows with large text, and simplify KeePass, Bitwarden and MDBX dialog copy.
+
+- Bitwarden 同步跳过无法解密、缺组织密钥或未知类型的远端项目时，保留未确认修改及持久回执；恢复可读后继续同步，受回读阻塞的已提交回执也继续保留。备用账号资料接口取得的有效 ID 写入加密缓存，缺失或无效的同步 ID 不再清掉有效缓存。
+- Bitwarden sync retains unacknowledged mutations and durable receipts when remote records cannot be decrypted, lack organization keys or use unsupported types. Retries resume when readable; committed receipts blocked by readback also remain pending. Valid fallback profile IDs are cached in the encrypted vault and survive missing or invalid sync IDs.
+- Bitwarden 创建、更新、移动文件夹、迁移及 Passkey 保留副本的请求补齐 `encryptedFor`；普通登录／Passkey 编码和新迁移计划为登录 URI 生成加密 `uriChecksum`。沿用原密钥的原始移动／保留副本不承诺补写缺失校验值。
+- Bitwarden 冲突只有在同步确认已绑定的远端条目缺失、当前条目身份一致且没有待确认创建操作时才允许接受远端删除。旧冲突、上传失败和再次同步后的结果未知冲突保留浏览器版本；重新同步可确认真实删除，保留并重试仍需明确操作。
+- Bitwarden creates, updates, folder moves, transfers and passkey preservation copies include `encryptedFor`. Ordinary login/passkey encoding and newly prepared transfers generate encrypted URI checksums. Raw folder moves and preservation copies that retain their original key do not promise to add missing checksums.
+- Accepting a Bitwarden remote deletion now requires sync evidence for the same bound remote item and no pending create intent. Legacy conflicts, failed uploads and unknown create results after another sync retain the browser version. A fresh sync can confirm a real deletion; keeping and retrying remains an explicit choice.
+
+- 修复窄窗大字号下 Bitwarden 连接弹窗滚不到提交按钮、Bitwarden 与 KeePass 键盘 Tab 跳过底部操作的问题。工具栏锁定页收紧布局，区分主密码解锁和管理页的 Windows Hello 入口；改善长标题折叠说明、窄窗 Steam 详情和 SSH 生成结果。
+- Make the Bitwarden connection form scroll to its actions in narrow windows with large text and restore normal Tab order in Bitwarden and KeePass. Keep locked toolbar actions near the top and explain that Windows Hello opens the manager. Improve long settings disclosures, narrow Steam details and the SSH generator result.
+
+- 整理管理页的导航、搜索与项目列表。标题和结果操作衔接更紧凑，列表用色面和形状区分分组、悬停与选中，窄窗保留可用的搜索和操作入口。
+- Refine navigation, search and vault lists in the manager. Bring headings and result actions closer together, use tonal surfaces and shape for grouped rows and selection, and keep search and actions usable in narrow windows.
+- 移除列表和设置里重复的简介及更新页的空闲提示；构建标识和扩展 ID 可在「版本详情」展开查看，检查结果和确认提示继续显示。
+- Remove repeated introductions from list and settings pages and the idle update message. Build and extension IDs are available under Version details; update results and confirmations remain visible.
+- 桌面管理页的新建表单和条目详情从右侧平滑展开；窄窗保留全屏表单。
+- Vault creation forms and item details slide in from the right in the desktop manager. Forms remain full-screen in narrow windows.
+- Wi-Fi 同步用 Material 3 Expressive 分段列表展示设备，把显示二维码和输入配对链接放进连接按钮组。配对内容和同步选项按需展开；安装指引、接收与删除确认保留。
+- Wi-Fi Sync uses a Material 3 Expressive segmented device list and connected buttons for showing a QR code or entering a pairing link. Pairing content and settings open on demand. Setup guidance and receive and deletion confirmations remain available.
+- Material 3 Expressive 组件升级到 2.14.1，保留现有主题配色、列表读屏名称和项目详情的键盘焦点。
+- Update the Material 3 Expressive components to 2.14.1 while preserving existing palettes, accessible list labels and keyboard focus in item details.
+- 更新 Google Material Symbols 至 0.50.0，保留原有图标及导航选中时的填充样式。
+- Update Google Material Symbols to 0.50.0 while keeping the existing icon set and filled icons for selected navigation items.
+- Wi-Fi 同步把配对放到页首，二维码和链接输入在入口下方展开。新建和详情使用一致的侧栏标题与操作区；详情的来源和时间可按需展开。
+- Wi-Fi Sync puts pairing first and opens the QR code or link field beneath it. Creation and detail sheets share a header and action treatment; source and timestamps are available in a disclosure.
+- 修复管理页、工具栏弹窗和自动填充选择器中的小图标偏离圆底中心的问题。
+- Center smaller Material Symbols on their backgrounds in the manager, toolbar popup, and autofill picker.
+
+- 新建 Passkey 支持 WebAuthn PRF，默认关闭。只在网站请求且目标库支持时生效；现有凭据继续使用原 PRF，含 PRF 的文件导出要求加密。修复 Android 备份省略默认 ES256 算法时无法使用原密钥登录的问题。
+- Support WebAuthn PRF for new passkeys as an opt-in. The website and destination must support PRF. Existing credentials keep working; file exports containing PRF require encryption. Passkeys from Android backups can sign in when the default ES256 algorithm is omitted.
 
 ## 中文
 
-- [1.0.105 发行说明](releases/Monica-Extension-1.0.105.md)
-- [1.0.105 开发记录](releases/Monica-Extension-next-changelog.md)
+- [1.0.107 发行说明](releases/Monica-Extension-1.0.107.md)
+- [1.0.107 开发记录](releases/Monica-Extension-next-changelog.md)
 
 ## English
 
-- [1.0.105 release notes](releases/Monica-Extension-1.0.105.md)
-- [1.0.105 development changelog](releases/Monica-Extension-next-changelog.md)
+- [1.0.107 release notes](releases/Monica-Extension-1.0.107.md)
+- [1.0.107 development changelog](releases/Monica-Extension-next-changelog.md)
